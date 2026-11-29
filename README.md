@@ -1,15 +1,36 @@
-<h1 align="center">Hi, I'm Alexander <img src="https://raw.githubusercontent.com/MartinHeinz/MartinHeinz/master/wave.gif" width="30px" alt="wave"></h1>
+### Alexander (`alexander-src`)
 
-<p align="center">
-  <a href="https://alexander-src.github.io">
-    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=28&pause=1000&width=480&center=true&vCenter=true&lines=Systems+Software+Engineer;Rust+%7C+C%2B%2B20+%7C+Python;ELF64+%7C+x86-64+%7C+Linux" alt="Typing SVG">
-  </a>
-</p>
+Systems software and performance engineer in the UK working in Rust, C++20, C, and Python. I build static ELF64/x86-64 analysis tools, profiling and benchmarking harnesses, and profile-guided CPU and memory optimizations for open-source projects.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alexander-src/alexander-src/output/github-contribution-grid-snake-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alexander-src/alexander-src/output/github-contribution-grid-snake.svg">
-    <img alt="GitHub contribution snake" src="https://raw.githubusercontent.com/alexander-src/alexander-src/output/github-contribution-grid-snake-dark.svg">
-  </picture>
-</p>
+Site: [alexander-src.github.io](https://alexander-src.github.io) · CV: [alexander-src.github.io/cv.html](https://alexander-src.github.io/cv.html)
+
+#### Projects
+
+| Repository | Stack | Scope |
+| --- | --- | --- |
+| [oa](https://github.com/alexander-src/oa) (`v0.9.0`) | Rust | Cross-language profiler, interleaved A/B benchmark harness, peak-heap diffing (`--heap-track`), and MCP optimization loop for coding agents. |
+| [isa-audit](https://github.com/alexander-src/isa-audit) (`v0.4.0`) | Rust (zero-dep) | Static x86-64 ELF64 disassembler and ISA gate (`x86-64-v1` to `v4`, AVX-512, APX) with JSON/SARIF/Markdown output. `#![forbid(unsafe_code)]`. |
+| [bincompat](https://github.com/alexander-src/bincompat) (`v0.2.0`) | Rust (zero-dep) | Static ELF64 scanner for Linux `GLIBC`/`GLIBCXX` symbol floors, ABI tags, hardening flags, distro compatibility presets, and SARIF CI gates. |
+| [convto](https://github.com/alexander-src/convto) (`v0.2.1`) | Rust (zero-dep) | Linux file-manager context menu and CLI converter with binary-search image/video size shrinking and magic-byte detection (~685 KB stripped). |
+| [computer-use](https://github.com/alexander-src/computer-use) | Python / C | Cross-platform desktop automation MCP server (Linux, Windows, macOS) with ~5 ms capture, accessibility trees, and off-screen background mode. |
+
+#### Selected Upstream Contributions
+
+Every optimization below was verified with interleaved A/B timing (`p < 0.001`), full upstream test suites, and identical output SHA-256 hashes.
+
+| Repository | PR | Status | Measured Change |
+| --- | --- | --- | --- |
+| `sharkdp/bat` | [#4154](https://github.com/sharkdp/bat/pull/4154) | Merged (`v0.26.0`) | Zero-copy `Cow<'_, str>` preprocessor and ASCII printer fast path; `1.80x` wrapped output, `1.32x` `--show-all`. |
+| `Delgan/loguru` | [#1557](https://github.com/Delgan/loguru/pull/1557) | Merged | 4 benchmarked commits cutting per-record allocations in `aware_now`, `_log`, and ISO/HMS datetime formatters (`22/22` checks). |
+| `boykopovar/AnyPS5` | [Merged PRs](https://github.com/boykopovar/AnyPS5/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) | Merged | Performance and static-analysis speedups across `debt_report`, `check_conventions`, `guest_pointer_audit`, and `env_reference`. |
+| `R0Y00/Xbox2Windows` | [Merged PRs](https://github.com/R0Y00/Xbox2Windows/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) | Merged | RDNA 2 (`gfx1013`) shader lowering in `pixel_aot`, DXIL container re-signing, and desktop `d3d12_xs.dll` root-signature shim. |
+| `bootandy/dust` | [#664](https://github.com/bootandy/dust/pull/664) | Open | Streaming top-k directory walk; `1.56x` to `2.33x` faster, `-56.6%` to `-72.6%` Peak RSS on 205k files (`90/90` tests). |
+| `jqlang/jq` | [#3768](https://github.com/jqlang/jq/pull/3768) | Open | Open-addressed hash set for large array subtraction (`binop_minus`); `25.3x` to `124.4x` faster, ASan/LSan/UBSan clean. |
+| `boykopovar/AnyPS5` | [#28125](https://github.com/boykopovar/AnyPS5/pull/28125) | Approved | Streaming `Amd64OnlyInstructionMatcher` and opcode dispatch; `3.26x` to `5.03x` faster, `-67.0%` Peak RSS (`164.9 -> 54.4 MiB`). |
+| `boykopovar/AnyPS5` | [#28223](https://github.com/boykopovar/AnyPS5/pull/28223) | Open | `consteval` LUTs and single-pass `X64InstructionDecoder`; `1.43x` `Decode`, `1.70x` `DecodeInstruction` (~9M insns, 472k-vector diff check). |
+| `sharkdp/hexyl` | [#301](https://github.com/sharkdp/hexyl/pull/301) | Open | Precomputed byte/color LUTs and 64 KiB batch rendering; `3.3x` to `7.3x` faster (`hyperfine`), bit-identical output. |
+
+#### Technical Write-Ups
+
+- [Profile-Guided CPU and Peak RSS Optimization in Real Codebases](https://alexander-src.github.io/case-studies/perf-and-memory.html)
+- [Building a Zero-Dependency x86-64 Instruction Auditor in Rust (`isa-audit`)](https://alexander-src.github.io/case-studies/isa-audit.html)
