@@ -2,7 +2,7 @@
 
 Systems software and performance engineer in the UK working in Rust, C++20, C, and Python. I build static ELF64/x86-64 analysis tools, profiling and benchmarking harnesses, and profile-guided CPU and memory optimizations for open-source projects.
 
-Site: [alexander-src.github.io](https://alexander-src.github.io) · CV: [alexander-src.github.io/cv.html](https://alexander-src.github.io/cv.html)
+Site: [alexander-src.github.io](https://alexander-src.github.io) · CV: [alexander-src.github.io/cv.html](https://alexander-src.github.io/cv.html) · Homebrew: `brew tap alexander-src/tap`
 
 #### Projects
 
@@ -12,7 +12,8 @@ Site: [alexander-src.github.io](https://alexander-src.github.io) · CV: [alexand
 | [isa-audit](https://github.com/alexander-src/isa-audit) (`v0.4.0`) | Rust (zero-dep) | Static x86-64 ELF64 disassembler and ISA gate (`x86-64-v1` to `v4`, AVX-512, APX) with JSON/SARIF/Markdown output. `#![forbid(unsafe_code)]`. |
 | [bincompat](https://github.com/alexander-src/bincompat) (`v0.2.0`) | Rust (zero-dep) | Static ELF64 scanner for Linux `GLIBC`/`GLIBCXX` symbol floors, ABI tags, hardening flags, distro compatibility presets, and SARIF CI gates. |
 | [convto](https://github.com/alexander-src/convto) (`v0.2.1`) | Rust (zero-dep) | Linux file-manager context menu and CLI converter with binary-search image/video size shrinking and magic-byte detection (~685 KB stripped). |
-| [computer-use](https://github.com/alexander-src/computer-use) | Python / C | Cross-platform desktop automation MCP server (Linux, Windows, macOS) with ~5 ms capture, accessibility trees, and off-screen background mode. |
+| [computer-use](https://github.com/alexander-src/computer-use) (`v2.7.0`) | Python / C | Standalone desktop automation MCP server (Linux, Windows, macOS) with 4.5 ms capture, 120Hz independent AI cursor, parallel OCR, and off-screen background mode. |
+| [homebrew-tap](https://github.com/alexander-src/homebrew-tap) | Ruby | Verified Homebrew formulas (`oa`, `bincompat`, `convto`, `isa-audit`) with automated SHA-256 verification CI. |
 
 #### Selected Upstream Contributions
 
@@ -33,5 +34,6 @@ Every optimization below was verified with interleaved A/B timing (`p < 0.001`),
 
 #### Technical Write-Ups
 
+- [Why Coding Agents Fake Benchmarks, and the Rust Guardrail I Built to Stop Them](https://alexander-src.github.io/case-studies/guardrails-for-agent-benchmarks.html)
 - [Profile-Guided CPU and Peak RSS Optimization in Real Codebases](https://alexander-src.github.io/case-studies/perf-and-memory.html)
 - [Building a Zero-Dependency x86-64 Instruction Auditor in Rust (`isa-audit`)](https://alexander-src.github.io/case-studies/isa-audit.html)
