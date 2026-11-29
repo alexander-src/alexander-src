@@ -8,7 +8,7 @@ Site: [alexander-src.github.io](https://alexander-src.github.io) · CV: [alexand
 
 | Repository | Stack | Scope |
 | --- | --- | --- |
-| [oa](https://github.com/alexander-src/oa) (`v0.9.0`) | Rust | Cross-language profiler, interleaved A/B benchmark harness, peak-heap diffing (`--heap-track`), and MCP optimization loop for coding agents. |
+| [oa](https://github.com/alexander-src/oa) (`v0.10.0`) | Rust | Guardrail that stops coding agents from faking benchmarks, loosening tests, or bloating RAM (CLI, MCP, GitHub Action, `--heap-track`). |
 | [isa-audit](https://github.com/alexander-src/isa-audit) (`v0.4.0`) | Rust (zero-dep) | Static x86-64 ELF64 disassembler and ISA gate (`x86-64-v1` to `v4`, AVX-512, APX) with JSON/SARIF/Markdown output. `#![forbid(unsafe_code)]`. |
 | [bincompat](https://github.com/alexander-src/bincompat) (`v0.2.0`) | Rust (zero-dep) | Static ELF64 scanner for Linux `GLIBC`/`GLIBCXX` symbol floors, ABI tags, hardening flags, distro compatibility presets, and SARIF CI gates. |
 | [convto](https://github.com/alexander-src/convto) (`v0.2.1`) | Rust (zero-dep) | Linux file-manager context menu and CLI converter with binary-search image/video size shrinking and magic-byte detection (~685 KB stripped). |
