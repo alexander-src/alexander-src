@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,27 +16,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Check Markdown links, formatting, and style hygiene
-        run: |
-          python3 - <<'PY'
-          import re, sys, urllib.request
-
-          text = open("README.md", encoding="utf-8").read()
-          assert "\u2014" not in text and "\u2013" not in text, "Unexpected em/en dash in README.md"
-
-          urls = sorted(set(re.findall(r"https://[^\s\)\]>\"']+", text)))
-          assert urls, "No HTTPS links found in README.md"
-          for url in urls:
-              req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "profile-readme-ci"})
-              try:
-                  with urllib.request.urlopen(req, timeout=20) as resp:
-                      code = resp.status
-              except Exception:
-                  req = urllib.request.Request(url, method="GET", headers={"User-Agent": "profile-readme-ci"})
-                  with urllib.request.urlopen(req, timeout=20) as resp:
-                      code = resp.status
-              if code >= 400:
-                  sys.exit(f"Broken link ({code}): {url}")
-              print(f"OK ({code}): {url}")
-          print(f"Verified {len(urls)} unique HTTPS links cleanly.")
-          PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run README checker unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Check README hygiene, links, and release sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/check_readme.py --check-links --check-releases
