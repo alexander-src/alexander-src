@@ -34,6 +34,7 @@ Every optimization below was verified with interleaved A/B timing (`p < 0.001`),
 
 #### Technical Write-Ups
 
+- [Extending a Zero-Dependency ISA Auditor to 3 OS Formats and 3 CPU Architectures](https://alexander-src.github.io/case-studies/multi-os-multi-arch-isa-audit.html) (ELF64, Mach-O/Universal Fat, and PE32+ across x86-64, AArch64, and RISC-V 64; 73 features, 19 profiles)
 - [Dogfooding `oa` on Three Zero-Dependency Rust Tools](https://alexander-src.github.io/case-studies/dogfooding-oa-three-rust-tools.html) (`oa compare` Pareto wins: `convto` `62.14x` / `-65.2%` RSS, `isa-audit` `8.72x` on `libLLVM.so.23.1`, `bincompat` `4.21x` / `-44.7%` RSS, SHA-256 identical)
 - [Static ELF64 ABI and Hardening Gating in Zero-Dependency Rust (`bincompat`)](https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html)
 - [Hybrid Desktop Automation Without Stealing the Mouse (`computer-use`)](https://alexander-src.github.io/case-studies/computer-use-architecture.html)
