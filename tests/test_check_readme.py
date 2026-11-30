@@ -424,10 +424,14 @@ class TestTapSync(unittest.TestCase):
         self.assertTrue(all(not r["ok"] for r in records))
 
 
-class TestFiveEntryFeedAlignmentAndJsonMode(unittest.TestCase):
-    FIVE_ENTRY_FEED = b"""<?xml version="1.0" encoding="utf-8"?>
+class TestFeedAlignmentAndJsonMode(unittest.TestCase):
+    SIX_ENTRY_FEED = b"""<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>Alexander: Technical Write-Ups</title>
+  <entry>
+    <title>Dogfooding oa on three zero-dependency Rust tools</title>
+    <link href="https://alexander-src.github.io/case-studies/dogfooding-oa-three-rust-tools.html" rel="alternate"/>
+  </entry>
   <entry>
     <title>Static ELF64 ABI and hardening gating in zero-dependency Rust</title>
     <link href="https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html" rel="alternate"/>
@@ -451,22 +455,22 @@ class TestFiveEntryFeedAlignmentAndJsonMode(unittest.TestCase):
 </feed>
 """
 
-    def test_real_readme_aligns_with_all_five_feed_entries(self) -> None:
+    def test_real_readme_aligns_with_all_six_feed_entries(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         records: list[dict[str, object]] = []
         errors = check_readme.check_feed_coverage(
             readme,
             quiet=True,
             records=records,
-            opener=lambda req, timeout=20.0: FakeResponse(200, self.FIVE_ENTRY_FEED),
+            opener=lambda req, timeout=20.0: FakeResponse(200, self.SIX_ENTRY_FEED),
             sleep_fn=lambda _: None,
         )
         self.assertEqual(errors, [])
-        self.assertEqual(len(records), 5)
+        self.assertEqual(len(records), 6)
         self.assertTrue(all(r["present"] is True for r in records))
         self.assertEqual(
             records[0]["url"],
-            "https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html",
+            "https://alexander-src.github.io/case-studies/dogfooding-oa-three-rust-tools.html",
         )
 
     def test_cli_json_mode_offline_pass_and_fail(self) -> None:

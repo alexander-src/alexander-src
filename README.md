@@ -34,6 +34,7 @@ Every optimization below was verified with interleaved A/B timing (`p < 0.001`),
 
 #### Technical Write-Ups
 
+- [Dogfooding `oa` on Three Zero-Dependency Rust Tools](https://alexander-src.github.io/case-studies/dogfooding-oa-three-rust-tools.html) (`oa compare` Pareto wins: `convto` `62.14x` / `-65.2%` RSS, `isa-audit` `8.72x` on `libLLVM.so.23.1`, `bincompat` `4.21x` / `-44.7%` RSS, SHA-256 identical)
 - [Static ELF64 ABI and Hardening Gating in Zero-Dependency Rust (`bincompat`)](https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html)
 - [Hybrid Desktop Automation Without Stealing the Mouse (`computer-use`)](https://alexander-src.github.io/case-studies/computer-use-architecture.html)
 - [Why Coding Agents Fake Benchmarks, and the Rust Guardrail I Built to Stop Them](https://alexander-src.github.io/case-studies/guardrails-for-agent-benchmarks.html)
