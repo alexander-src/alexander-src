@@ -8,12 +8,12 @@ Site: [alexander-src.github.io](https://alexander-src.github.io) · CV: [alexand
 
 | Repository | Stack | Scope |
 | --- | --- | --- |
-| [oa](https://github.com/alexander-src/oa) (`v0.11.0`) | Rust | Guardrail that stops coding agents from faking benchmarks, loosening tests, or bloating RAM (CLI, MCP, GitHub Action, `--heap-track`, static musl builds). |
-| [isa-audit](https://github.com/alexander-src/isa-audit) (`v0.5.0`) | Rust (zero-dep) | Static x86-64 ELF64 disassembler and ISA gate (`x86-64-v1` to `v4`, AVX-512, AVX-VNNI, GFNI, APX) with recursive scanning, `--by-symbol`, and JSON/SARIF/Markdown output. `#![forbid(unsafe_code)]`. |
-| [bincompat](https://github.com/alexander-src/bincompat) (`v0.3.0`) | Rust (zero-dep) | Static ELF64 scanner for Linux `GLIBC`/`GLIBCXX`/musl compatibility, TOML policy rules, `DT_NEEDED`/hardening/textrel checks, recursive scans, and SARIF CI gates. |
-| [convto](https://github.com/alexander-src/convto) (`v0.3.0`) | Rust (zero-dep) | Linux file-manager context menu and CLI converter with named shrink profiles, recursive batch conversion, `info` probing, and magic-byte detection. |
-| [computer-use](https://github.com/alexander-src/computer-use) (`v2.8.0`) | Python / C | Standalone desktop automation MCP server (Linux, Windows, macOS) with 4.5 ms capture, 120Hz independent AI cursor, parallel OCR, off-screen background mode, and `--selftest --json`. |
-| [homebrew-tap](https://github.com/alexander-src/homebrew-tap) | Ruby | Verified Homebrew formulas (`oa`, `bincompat`, `convto`, `isa-audit`) with automated SHA-256 verification CI. |
+| [oa](https://github.com/alexander-src/oa) (`v0.12.0`) | Rust | Guardrail that stops coding agents from faking benchmarks, loosening tests, or bloating RAM (CLI, MCP, GitHub Action, `oa bisect`, matrix compare, SARIF/HTML reports, `--heap-track`, `oa.1`). |
+| [isa-audit](https://github.com/alexander-src/isa-audit) (`v0.6.0`) | Rust (zero-dep) | Static dual-arch x86-64 and AArch64 ELF64 disassembler and ISA gate (`x86-64-v1` to `v4`, AVX-512, AVX-VNNI, GFNI, APX, AArch64) with recursive scanning, `--by-symbol`, and JSON/SARIF/Markdown output. `#![forbid(unsafe_code)]`. |
+| [bincompat](https://github.com/alexander-src/bincompat) (`v0.4.0`) | Rust (zero-dep) | Static ELF64 scanner for Linux `GLIBC`/`GLIBCXX`/musl compatibility, CET/BTI/PAC hardening, stripped ELF fallback, TOML policy rules, `DT_NEEDED`/textrel checks, and SARIF CI gates. |
+| [convto](https://github.com/alexander-src/convto) (`v0.4.0`) | Rust (zero-dep) | Linux file-manager context menu and CLI converter with named shrink profiles, pure-Rust media/document header probing and transforms, recursive batch conversion, and magic-byte detection. |
+| [computer-use](https://github.com/alexander-src/computer-use) (`v2.9.0`) | Python / C | Standalone desktop automation MCP server (Linux, Windows, macOS) with 4.5 ms capture, 120Hz independent AI cursor, bounded OCR IPC, HiDPI scaling fixes, off-screen background mode, and `--selftest --json`. |
+| [homebrew-tap](https://github.com/alexander-src/homebrew-tap) | Ruby | 4-arch prebuilt Homebrew formulas (`oa`, `bincompat`, `convto`, `isa-audit`) with bundled `man(1)` pages, binary-header checks, and automated SHA-256 CI. |
 
 #### Selected Upstream Contributions
 
