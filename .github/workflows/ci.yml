@@ -20,8 +20,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run README checker unit tests
-        run: python3 -m unittest discover -s tests -v
-      - name: Check README hygiene, links, and release sync
+        run: python3 -W error -m unittest discover -s tests -p "test_*.py" -v
+      - name: Check README hygiene, links, release sync, and Homebrew tap sync
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/check_readme.py --check-links --check-releases
+        run: python3 scripts/check_readme.py --check-links --check-releases --check-tap
