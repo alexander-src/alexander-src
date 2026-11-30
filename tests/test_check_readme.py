@@ -426,9 +426,13 @@ class TestTapSync(unittest.TestCase):
 
 
 class TestFeedAlignmentAndJsonMode(unittest.TestCase):
-    SEVEN_ENTRY_FEED = b"""<?xml version="1.0" encoding="utf-8"?>
+    EIGHT_ENTRY_FEED = b"""<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>Alexander: Technical Write-Ups</title>
+  <entry>
+    <title>Nine formats, binary header probes, and a 62x serializer rewrite in safe Rust</title>
+    <link href="https://alexander-src.github.io/case-studies/convto-zero-dep-format-engine.html" rel="alternate"/>
+  </entry>
   <entry>
     <title>Extending a zero-dependency ISA auditor to 3 OS formats and 3 CPU architectures</title>
     <link href="https://alexander-src.github.io/case-studies/multi-os-multi-arch-isa-audit.html" rel="alternate"/>
@@ -460,22 +464,22 @@ class TestFeedAlignmentAndJsonMode(unittest.TestCase):
 </feed>
 """
 
-    def test_real_readme_aligns_with_all_seven_feed_entries(self) -> None:
+    def test_real_readme_aligns_with_all_eight_feed_entries(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         records: list[dict[str, object]] = []
         errors = check_readme.check_feed_coverage(
             readme,
             quiet=True,
             records=records,
-            opener=lambda req, timeout=20.0: FakeResponse(200, self.SEVEN_ENTRY_FEED),
+            opener=lambda req, timeout=20.0: FakeResponse(200, self.EIGHT_ENTRY_FEED),
             sleep_fn=lambda _: None,
         )
         self.assertEqual(errors, [])
-        self.assertEqual(len(records), 7)
+        self.assertEqual(len(records), 8)
         self.assertTrue(all(r["present"] is True for r in records))
         self.assertEqual(
             records[0]["url"],
-            "https://alexander-src.github.io/case-studies/multi-os-multi-arch-isa-audit.html",
+            "https://alexander-src.github.io/case-studies/convto-zero-dep-format-engine.html",
         )
 
     def test_cli_json_mode_offline_pass_and_fail(self) -> None:
@@ -621,6 +625,7 @@ class TestSitemapAlignment(unittest.TestCase):
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://alexander-src.github.io/</loc></url>
   <url><loc>https://alexander-src.github.io/cv.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/convto-zero-dep-format-engine.html</loc></url>
   <url><loc>https://alexander-src.github.io/case-studies/multi-os-multi-arch-isa-audit.html</loc></url>
   <url><loc>https://alexander-src.github.io/case-studies/dogfooding-oa-three-rust-tools.html</loc></url>
   <url><loc>https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html</loc></url>
@@ -633,7 +638,7 @@ class TestSitemapAlignment(unittest.TestCase):
 
     def test_parse_sitemap_urls_and_invalid_root(self) -> None:
         urls = check_readme.parse_sitemap_urls(self.FULL_SITEMAP)
-        self.assertEqual(len(urls), 9)
+        self.assertEqual(len(urls), 10)
         self.assertEqual(urls[0], "https://alexander-src.github.io/")
         with self.assertRaises(ET.ParseError):
             check_readme.parse_sitemap_urls(b"<feed/>")
@@ -654,8 +659,8 @@ class TestSitemapAlignment(unittest.TestCase):
             sleep_fn=lambda _: None,
         )
         self.assertEqual(errors, [])
-        # 9 site HTML pages in README -> sitemap + 7 case-studies/*.html in sitemap -> README.
-        self.assertEqual(len(records), 16)
+        # 10 site HTML pages in README -> sitemap + 8 case-studies/*.html in sitemap -> README.
+        self.assertEqual(len(records), 18)
         self.assertTrue(all(r["ok"] is True for r in records))
 
     def test_sitemap_detects_missing_case_study_and_unlisted_readme_page(self) -> None:
