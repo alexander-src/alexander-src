@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import xml.etree.ElementTree as ET
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Self
@@ -520,6 +521,13 @@ class TestFeedAlignmentAndJsonMode(unittest.TestCase):
   </entry>
 </feed>
 """
+        one_entry_sitemap = b"""<?xml version="1.0" encoding="utf-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html</loc>
+  </url>
+</urlset>
+"""
 
         def fake_urlopen(req: object, timeout: float = 20.0) -> FakeResponse:
             url = req.full_url  # type: ignore[attr-defined]
@@ -529,6 +537,8 @@ class TestFeedAlignmentAndJsonMode(unittest.TestCase):
                 return FakeResponse(200, b'class Oa < Formula\n  version "0.11.0"\nend\n')
             if url == check_readme.DEFAULT_FEED_URL:
                 return FakeResponse(200, one_entry_feed)
+            if url == check_readme.DEFAULT_SITEMAP_URL:
+                return FakeResponse(200, one_entry_sitemap)
             return FakeResponse(200, b"ok")
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -546,6 +556,7 @@ class TestFeedAlignmentAndJsonMode(unittest.TestCase):
                         "--check-links",
                         "--check-releases",
                         "--check-tap",
+                        "--check-sitemap",
                         "--workers",
                         "1",
                         "--json",
@@ -559,6 +570,162 @@ class TestFeedAlignmentAndJsonMode(unittest.TestCase):
             self.assertEqual(payload["checks"]["feed"]["checked"], 1)
             self.assertEqual(payload["checks"]["tap"]["checked"], 1)
             self.assertEqual(payload["checks"]["tap"]["results"][0]["tap_version"], "v0.11.0")
+            self.assertTrue(payload["checks"]["sitemap"]["ok"])
+            self.assertEqual(payload["checks"]["sitemap"]["checked"], 2)
+
+
+class TestHygieneExtensions(unittest.TestCase):
+    def test_trailing_whitespace_rejected_outside_code_fences(self) -> None:
+        sample = (
+            "Clean line\n"
+            "Line with trailing spaces   \n"
+            "Line with trailing tab\t\n"
+            "```text\n"
+            "Inside code fence trailing spaces   \n"
+            "```\n"
+        )
+        errors = check_readme.check_trailing_whitespace(sample)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("Line 2: stray trailing whitespace", errors[0])
+        self.assertIn("Line 3: stray trailing whitespace", errors[1])
+
+    def test_anchor_and_relative_links_and_duplicate_normalization(self) -> None:
+        sample = (
+            "### Alexander (`alexander-src`)\n\n"
+            "Site: [home](https://alexander-src.github.io) · [Jump](#technical-write-ups)\n\n"
+            "#### Projects\n\n"
+            "- [home again](https://alexander-src.github.io/) (allowed in a new section)\n"
+            "- [dup trailing slash](https://alexander-src.github.io)\n"
+            "- [bad anchor](#does-not-exist)\n"
+            "- [empty anchor](#)\n"
+            "- [missing local](docs/missing.md)\n\n"
+            "#### Technical Write-Ups\n\n"
+            "- [Post](https://alexander-src.github.io/case-studies/one.html)\n"
+        )
+        errors = check_readme.check_markdown_links(sample)
+        self.assertEqual(len(errors), 4)
+        self.assertIn("Line 8: duplicate Markdown link", errors[0])
+        self.assertIn("Line 9: broken Markdown anchor link '#does-not-exist'", errors[1])
+        self.assertIn("Line 10: broken Markdown anchor link '#'", errors[2])
+        self.assertIn("Line 11: broken relative Markdown link 'docs/missing.md'", errors[3])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "notes.md").write_text("hi\n", encoding="utf-8")
+            ok_rel = "#### Docs\n\n- [Notes](notes.md)\n- [Back](#docs)\n"
+            self.assertEqual(check_readme.check_markdown_links(ok_rel, base_dir=root), [])
+
+
+class TestSitemapAlignment(unittest.TestCase):
+    FULL_SITEMAP = b"""<?xml version="1.0" encoding="utf-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://alexander-src.github.io/</loc></url>
+  <url><loc>https://alexander-src.github.io/cv.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/multi-os-multi-arch-isa-audit.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/dogfooding-oa-three-rust-tools.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/computer-use-architecture.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/guardrails-for-agent-benchmarks.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/perf-and-memory.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/isa-audit.html</loc></url>
+</urlset>
+"""
+
+    def test_parse_sitemap_urls_and_invalid_root(self) -> None:
+        urls = check_readme.parse_sitemap_urls(self.FULL_SITEMAP)
+        self.assertEqual(len(urls), 9)
+        self.assertEqual(urls[0], "https://alexander-src.github.io/")
+        with self.assertRaises(ET.ParseError):
+            check_readme.parse_sitemap_urls(b"<feed/>")
+
+    def test_real_readme_aligns_with_full_sitemap_and_ignores_non_html_assets(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        with_feed_link = (
+            readme
+            + "\n- [Atom feed](https://alexander-src.github.io/feed.xml)\n"
+            + "- [Logo](https://alexander-src.github.io/assets/logo.png)\n"
+        )
+        records: list[dict[str, object]] = []
+        errors = check_readme.check_sitemap_alignment(
+            with_feed_link,
+            quiet=True,
+            records=records,
+            opener=lambda req, timeout=20.0: FakeResponse(200, self.FULL_SITEMAP),
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(errors, [])
+        # 9 site HTML pages in README -> sitemap + 7 case-studies/*.html in sitemap -> README.
+        self.assertEqual(len(records), 16)
+        self.assertTrue(all(r["ok"] is True for r in records))
+
+    def test_sitemap_detects_missing_case_study_and_unlisted_readme_page(self) -> None:
+        sample = (
+            "Site: [home](https://alexander-src.github.io) · "
+            "[Ghost](https://alexander-src.github.io/unlisted.html)\n\n"
+            "#### Technical Write-Ups\n\n"
+            "- [One](https://alexander-src.github.io/case-studies/one.html)\n"
+        )
+        sitemap = b"""<?xml version="1.0" encoding="utf-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://alexander-src.github.io/</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/one.html</loc></url>
+  <url><loc>https://alexander-src.github.io/case-studies/forgotten.html</loc></url>
+</urlset>
+"""
+        records: list[dict[str, object]] = []
+        errors = check_readme.check_sitemap_alignment(
+            sample,
+            quiet=True,
+            records=records,
+            opener=lambda req, timeout=20.0: FakeResponse(200, sitemap),
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(len(errors), 2)
+        self.assertIn("unlisted.html", errors[0])
+        self.assertIn("missing from", errors[0])
+        self.assertIn("forgotten.html", errors[1])
+        self.assertIn("Sitemap case study missing", errors[1])
+
+    def test_sitemap_reports_http_network_xml_and_empty_errors(self) -> None:
+        sample = "Site: [home](https://alexander-src.github.io)\n"
+
+        err_404 = check_readme.check_sitemap_alignment(
+            sample,
+            quiet=True,
+            opener=lambda req, timeout=20.0: FakeResponse(404, b""),
+            sleep_fn=lambda _: None,
+        )
+        self.assertIn("returned HTTP 404", err_404[0])
+
+        def fail_net(req: object, timeout: float = 20.0) -> FakeResponse:
+            raise urllib.error.URLError("dns error")
+
+        err_net = check_readme.check_sitemap_alignment(
+            sample,
+            max_retries=0,
+            quiet=True,
+            opener=fail_net,
+            sleep_fn=lambda _: None,
+        )
+        self.assertIn("Failed to fetch sitemap", err_net[0])
+
+        err_xml = check_readme.check_sitemap_alignment(
+            sample,
+            quiet=True,
+            opener=lambda req, timeout=20.0: FakeResponse(200, b"<not-valid"),
+            sleep_fn=lambda _: None,
+        )
+        self.assertIn("Invalid XML in sitemap", err_xml[0])
+
+        err_empty = check_readme.check_sitemap_alignment(
+            sample,
+            quiet=True,
+            opener=lambda req, timeout=20.0: FakeResponse(
+                200, b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>'
+            ),
+            sleep_fn=lambda _: None,
+        )
+        self.assertIn("contains no <loc> URLs", err_empty[0])
 
 
 if __name__ == "__main__":

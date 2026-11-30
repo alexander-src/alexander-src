@@ -11,6 +11,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Sequence
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_FEED_URL = "https://alexander-src.github.io/feed.xml"
+DEFAULT_SITEMAP_URL = "https://alexander-src.github.io/sitemap.xml"
 DEFAULT_OWNER = "alexander-src"
 DEFAULT_TAP_REPO = "alexander-src/homebrew-tap"
 DEFAULT_TAP_BRANCH = "main"
@@ -25,6 +27,23 @@ DEFAULT_USER_AGENT = (
     "alexander-src-readme-check/1.0 (+https://github.com/alexander-src/alexander-src)"
 )
 RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+NON_HTML_ASSET_SUFFIXES = (
+    ".xml",
+    ".json",
+    ".txt",
+    ".css",
+    ".js",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".webp",
+    ".ico",
+    ".pdf",
+    ".zip",
+    ".gz",
+)
 
 FENCE_RE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})")
 HEADING_RE = re.compile(r"^\s*#{1,6}\s+(?P<title>.+?)\s*#*\s*$")
@@ -182,9 +201,47 @@ def check_markdown_tables(text: str) -> list[str]:
     return errors
 
 
-def check_markdown_links(text: str) -> list[str]:
-    """Detect malformed empty Markdown links and duplicate links within the same section."""
+def check_trailing_whitespace(text: str) -> list[str]:
+    """Reject stray trailing spaces or tabs outside fenced code blocks."""
     errors: list[str] = []
+    for line_no, line in _iter_non_code_lines(text):
+        if line != line.rstrip(" \t"):
+            errors.append(f"Line {line_no}: stray trailing whitespace")
+    return errors
+
+
+def _slugify_heading(title: str) -> str:
+    """Produce a GitHub-compatible Markdown heading anchor slug."""
+    plain = MARKDOWN_LINK_RE.sub(r"\g<label>", title)
+    plain = plain.replace("`", "").strip().lower()
+    cleaned = re.sub(r"[^\w\s-]", "", plain)
+    return re.sub(r"\s+", "-", cleaned)
+
+
+def extract_heading_anchors(text: str) -> set[str]:
+    """Return all valid GitHub-style heading anchor slugs in the document."""
+    anchors: set[str] = set()
+    counts: dict[str, int] = {}
+    for _, line in _iter_non_code_lines(text):
+        heading = HEADING_RE.match(line)
+        if not heading:
+            continue
+        base = _slugify_heading(heading.group("title"))
+        if not base:
+            continue
+        seen = counts.get(base, 0)
+        slug = base if seen == 0 else f"{base}-{seen}"
+        counts[base] = seen + 1
+        anchors.add(slug)
+    return anchors
+
+
+def check_markdown_links(
+    text: str, *, base_dir: Path | None = None
+) -> list[str]:
+    """Detect empty links, broken anchors/relative paths, and duplicate links per section."""
+    errors: list[str] = []
+    heading_anchors = extract_heading_anchors(text)
     current_section = "(top)"
     seen_by_section: dict[str, dict[str, int]] = {}
 
@@ -205,14 +262,38 @@ def check_markdown_links(text: str) -> list[str]:
                 continue
             # Strip optional Markdown link title: [text](https://example.com "title")
             url = target.split()[0]
-            if url in section_seen:
-                first_line = section_seen[url]
+
+            if url.startswith("#"):
+                slug = url[1:].strip().lower()
+                if not slug or slug not in heading_anchors:
+                    errors.append(
+                        f"Line {line_no}: broken Markdown anchor link '{url}'"
+                    )
+                    continue
+            elif not url.startswith(("https://", "http://", "mailto:")):
+                rel_path = url.split("#", 1)[0].split("?", 1)[0]
+                exists = (
+                    base_dir is not None
+                    and bool(rel_path)
+                    and (base_dir / rel_path).exists()
+                )
+                if not exists:
+                    errors.append(
+                        f"Line {line_no}: broken relative Markdown link '{url}'"
+                    )
+                    continue
+
+            dedup_key = (
+                url.rstrip("/") if url.startswith(("https://", "http://")) else url
+            )
+            if dedup_key in section_seen:
+                first_line = section_seen[dedup_key]
                 errors.append(
                     f"Line {line_no}: duplicate Markdown link '{url}' in section "
                     f"'{current_section}' (first seen on line {first_line})"
                 )
             else:
-                section_seen[url] = line_no
+                section_seen[dedup_key] = line_no
 
     return errors
 
@@ -879,19 +960,153 @@ def check_feed_coverage(
     return errors
 
 
-def run_offline_checks(text: str) -> list[str]:
+def parse_sitemap_urls(xml_bytes: bytes) -> list[str]:
+    """Parse sitemap.xml and return deduplicated <loc> URLs in document order."""
+    root = ET.fromstring(xml_bytes)
+
+    def local_name(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    if local_name(root.tag) != "urlset":
+        raise ET.ParseError(f"Expected <urlset> root element, got <{local_name(root.tag)}>")
+
+    urls: list[str] = []
+    seen: set[str] = set()
+    for elem in root:
+        if local_name(elem.tag) != "url":
+            continue
+        for child in elem:
+            if local_name(child.tag) == "loc" and child.text:
+                loc = child.text.strip()
+                if loc and loc not in seen:
+                    seen.add(loc)
+                    urls.append(loc)
+    return urls
+
+
+def _normalize_page_url(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    netloc = parsed.netloc.lower()
+    path = parsed.path.rstrip("/")
+    return f"{scheme}://{netloc}{path}"
+
+
+def _is_sitemap_page_url(url: str, site_origin: str) -> bool:
+    parsed = urllib.parse.urlsplit(url)
+    origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    if origin != site_origin.lower():
+        return False
+    lower_path = parsed.path.lower()
+    return not lower_path.endswith(NON_HTML_ASSET_SUFFIXES)
+
+
+def check_sitemap_alignment(
+    text: str,
+    *,
+    sitemap_url: str = DEFAULT_SITEMAP_URL,
+    case_study_prefix: str = "/case-studies/",
+    section_title: str = "Technical Write-Ups",
+    timeout: float = 20.0,
+    max_retries: int = 3,
+    base_backoff: float = 1.0,
+    quiet: bool = False,
+    records: list[dict[str, object]] | None = None,
+    opener: Callable[..., object] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Verify site page URLs in README match sitemap.xml and no case-study page is omitted."""
+    try:
+        status, body = fetch_with_retry(
+            sitemap_url,
+            method="GET",
+            timeout=timeout,
+            max_retries=max_retries,
+            base_backoff=base_backoff,
+            opener=opener,
+            sleep_fn=sleep_fn,
+        )
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return [f"Failed to fetch sitemap {sitemap_url}: {exc}"]
+
+    if status != 200:
+        return [f"Sitemap {sitemap_url} returned HTTP {status}"]
+
+    try:
+        sitemap_urls = parse_sitemap_urls(body)
+    except ET.ParseError as exc:
+        return [f"Invalid XML in sitemap {sitemap_url}: {exc}"]
+
+    if not sitemap_urls:
+        return [f"Sitemap {sitemap_url} contains no <loc> URLs"]
+
+    parsed_sm = urllib.parse.urlsplit(sitemap_url)
+    site_origin = f"{parsed_sm.scheme.lower()}://{parsed_sm.netloc.lower()}"
+    sitemap_norm = {_normalize_page_url(url): url for url in sitemap_urls}
+
+    errors: list[str] = []
+
+    for url in extract_https_urls(text):
+        if not _is_sitemap_page_url(url, site_origin):
+            continue
+        in_sitemap = _normalize_page_url(url) in sitemap_norm
+        if records is not None:
+            records.append(
+                {
+                    "direction": "readme_to_sitemap",
+                    "url": url,
+                    "ok": in_sitemap,
+                }
+            )
+        if not in_sitemap:
+            errors.append(
+                f"README links to {url} which is missing from {sitemap_url}"
+            )
+        elif not quiet:
+            print(f"OK (sitemap page): {url}")
+
+    section_urls_norm = {
+        _normalize_page_url(url) for url in extract_section_urls(text, section_title)
+    }
+    for loc in sitemap_urls:
+        path = urllib.parse.urlsplit(loc).path
+        if not (path.startswith(case_study_prefix) and path.endswith(".html")):
+            continue
+        in_readme = _normalize_page_url(loc) in section_urls_norm
+        if records is not None:
+            records.append(
+                {
+                    "direction": "sitemap_to_readme",
+                    "url": loc,
+                    "ok": in_readme,
+                }
+            )
+        if not in_readme:
+            errors.append(
+                f"Sitemap case study missing from '{section_title}': {loc}"
+            )
+        elif not quiet:
+            print(f"OK (sitemap case study): {loc}")
+
+    return errors
+
+
+def run_offline_checks(
+    text: str, *, base_dir: Path | None = None
+) -> list[str]:
     """Run all offline hygiene and structure checks."""
     errors: list[str] = []
     errors.extend(check_dashes(text))
+    errors.extend(check_trailing_whitespace(text))
     errors.extend(check_no_shields_badges(text))
     errors.extend(check_markdown_tables(text))
-    errors.extend(check_markdown_links(text))
+    errors.extend(check_markdown_links(text, base_dir=base_dir))
     return errors
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Verify profile README hygiene, links, and release/feed/tap sync."
+        description="Verify profile README hygiene, links, and release/feed/tap/sitemap sync."
     )
     parser.add_argument(
         "--readme",
@@ -915,6 +1130,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify homebrew-tap Formula/*.rb versions match README release versions.",
     )
     parser.add_argument(
+        "--check-sitemap",
+        action="store_true",
+        help="Verify README site links and Technical Write-Ups align with sitemap.xml.",
+    )
+    parser.add_argument(
         "--tap-repo",
         default=DEFAULT_TAP_REPO,
         help=f"GitHub owner/repo for Homebrew tap checks (default: {DEFAULT_TAP_REPO}).",
@@ -928,6 +1148,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--feed-url",
         default=DEFAULT_FEED_URL,
         help=f"Atom/RSS feed URL for write-up coverage check (default: {DEFAULT_FEED_URL}).",
+    )
+    parser.add_argument(
+        "--sitemap-url",
+        default=DEFAULT_SITEMAP_URL,
+        help=f"Sitemap XML URL for page/case-study alignment check (default: {DEFAULT_SITEMAP_URL}).",
     )
     parser.add_argument(
         "--json",
@@ -967,7 +1192,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     text = args.readme.read_text(encoding="utf-8")
     quiet = bool(args.as_json)
 
-    offline_errors = run_offline_checks(text)
+    offline_errors = run_offline_checks(text, base_dir=args.readme.parent)
     errors: list[str] = list(offline_errors)
     checks_summary: dict[str, object] = {
         "offline": {
@@ -1051,6 +1276,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             "checked": len(tap_records),
             "ok": not tap_errors,
             "results": tap_records,
+        }
+
+    if args.check_sitemap:
+        sitemap_records: list[dict[str, object]] = []
+        sitemap_errors = check_sitemap_alignment(
+            text,
+            sitemap_url=args.sitemap_url,
+            timeout=args.timeout,
+            max_retries=args.retries,
+            base_backoff=args.backoff,
+            quiet=quiet,
+            records=sitemap_records,
+        )
+        errors.extend(sitemap_errors)
+        checks_summary["sitemap"] = {
+            "sitemap_url": args.sitemap_url,
+            "checked": len(sitemap_records),
+            "ok": not sitemap_errors,
+            "results": sitemap_records,
         }
 
     if args.as_json:
