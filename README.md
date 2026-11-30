@@ -8,11 +8,11 @@ Site: [alexander-src.github.io](https://alexander-src.github.io) · CV: [alexand
 
 | Repository | Stack | Scope |
 | --- | --- | --- |
-| [oa](https://github.com/alexander-src/oa) (`v0.10.0`) | Rust | Guardrail that stops coding agents from faking benchmarks, loosening tests, or bloating RAM (CLI, MCP, GitHub Action, `--heap-track`). |
-| [isa-audit](https://github.com/alexander-src/isa-audit) (`v0.4.0`) | Rust (zero-dep) | Static x86-64 ELF64 disassembler and ISA gate (`x86-64-v1` to `v4`, AVX-512, APX) with JSON/SARIF/Markdown output. `#![forbid(unsafe_code)]`. |
-| [bincompat](https://github.com/alexander-src/bincompat) (`v0.2.0`) | Rust (zero-dep) | Static ELF64 scanner for Linux `GLIBC`/`GLIBCXX` symbol floors, ABI tags, hardening flags, distro compatibility presets, and SARIF CI gates. |
-| [convto](https://github.com/alexander-src/convto) (`v0.2.1`) | Rust (zero-dep) | Linux file-manager context menu and CLI converter with binary-search image/video size shrinking and magic-byte detection (~685 KB stripped). |
-| [computer-use](https://github.com/alexander-src/computer-use) (`v2.7.0`) | Python / C | Standalone desktop automation MCP server (Linux, Windows, macOS) with 4.5 ms capture, 120Hz independent AI cursor, parallel OCR, and off-screen background mode. |
+| [oa](https://github.com/alexander-src/oa) (`v0.11.0`) | Rust | Guardrail that stops coding agents from faking benchmarks, loosening tests, or bloating RAM (CLI, MCP, GitHub Action, `--heap-track`, static musl builds). |
+| [isa-audit](https://github.com/alexander-src/isa-audit) (`v0.5.0`) | Rust (zero-dep) | Static x86-64 ELF64 disassembler and ISA gate (`x86-64-v1` to `v4`, AVX-512, AVX-VNNI, GFNI, APX) with recursive scanning, `--by-symbol`, and JSON/SARIF/Markdown output. `#![forbid(unsafe_code)]`. |
+| [bincompat](https://github.com/alexander-src/bincompat) (`v0.3.0`) | Rust (zero-dep) | Static ELF64 scanner for Linux `GLIBC`/`GLIBCXX`/musl compatibility, TOML policy rules, `DT_NEEDED`/hardening/textrel checks, recursive scans, and SARIF CI gates. |
+| [convto](https://github.com/alexander-src/convto) (`v0.3.0`) | Rust (zero-dep) | Linux file-manager context menu and CLI converter with named shrink profiles, recursive batch conversion, `info` probing, and magic-byte detection. |
+| [computer-use](https://github.com/alexander-src/computer-use) (`v2.8.0`) | Python / C | Standalone desktop automation MCP server (Linux, Windows, macOS) with 4.5 ms capture, 120Hz independent AI cursor, parallel OCR, off-screen background mode, and `--selftest --json`. |
 | [homebrew-tap](https://github.com/alexander-src/homebrew-tap) | Ruby | Verified Homebrew formulas (`oa`, `bincompat`, `convto`, `isa-audit`) with automated SHA-256 verification CI. |
 
 #### Selected Upstream Contributions
