@@ -19,6 +19,8 @@ from pathlib import Path
 
 DEFAULT_FEED_URL = "https://alexander-src.github.io/feed.xml"
 DEFAULT_OWNER = "alexander-src"
+DEFAULT_TAP_REPO = "alexander-src/homebrew-tap"
+DEFAULT_TAP_BRANCH = "main"
 DEFAULT_USER_AGENT = (
     "alexander-src-readme-check/1.0 (+https://github.com/alexander-src/alexander-src)"
 )
@@ -33,6 +35,11 @@ TABLE_SEP_RE = re.compile(
 MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[(?P<label>[^\]]*)\]\((?P<target>[^)]*)\)")
 HTTPS_URL_RE = re.compile(r"https://[^\s\)\]>\"']+")
 SHIELDS_RE = re.compile(r"img\.shields\.io", re.IGNORECASE)
+TAP_FORMULAS_RE = re.compile(
+    r"Homebrew formulas?\s*\((?P<list>[^)]+)\)", re.IGNORECASE
+)
+BACKTICK_TOKEN_RE = re.compile(r"`([A-Za-z0-9][A-Za-z0-9._-]*)`")
+FORMULA_VERSION_RE = re.compile(r'^\s*version\s+"([^"]+)"', re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -242,6 +249,39 @@ def extract_repo_releases(
     return refs
 
 
+def extract_tap_formulas(
+    text: str, tap_repo: str = DEFAULT_TAP_REPO
+) -> list[str]:
+    """Extract formula names listed on the homebrew-tap row in README.md."""
+    tap_url = f"https://github.com/{tap_repo}"
+    formulas: list[str] = []
+    seen: set[str] = set()
+
+    for _, line in _iter_non_code_lines(text):
+        if tap_url not in line:
+            continue
+        match = TAP_FORMULAS_RE.search(line)
+        if not match:
+            continue
+        for name in BACKTICK_TOKEN_RE.findall(match.group("list")):
+            if name not in seen:
+                seen.add(name)
+                formulas.append(name)
+
+    return formulas
+
+
+def parse_formula_version(formula_text: str) -> str | None:
+    """Extract normalized vX.Y.Z version from a Homebrew formula .rb file."""
+    match = FORMULA_VERSION_RE.search(formula_text)
+    if not match:
+        return None
+    raw = match.group(1).strip()
+    if not raw:
+        return None
+    return raw if raw.startswith("v") else f"v{raw}"
+
+
 def extract_section_urls(text: str, section_title: str) -> set[str]:
     """Extract all Markdown link URLs from the named heading section."""
     target_lower = section_title.strip().lower()
@@ -344,10 +384,11 @@ def fetch_with_retry(
     timeout: float = 20.0,
     max_retries: int = 3,
     base_backoff: float = 1.0,
-    opener: Callable[..., object] = urllib.request.urlopen,
+    opener: Callable[..., object] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[int, bytes]:
     """Perform an HTTP request with exponential backoff on transient failures."""
+    open_fn = opener if opener is not None else urllib.request.urlopen
     req_headers = {"User-Agent": DEFAULT_USER_AGENT}
     if headers:
         req_headers.update(headers)
@@ -356,7 +397,7 @@ def fetch_with_retry(
     for attempt in range(max_retries + 1):
         req = urllib.request.Request(url, method=method, headers=req_headers)
         try:
-            with opener(req, timeout=timeout) as resp:  # type: ignore[union-attr]
+            with open_fn(req, timeout=timeout) as resp:  # type: ignore[union-attr]
                 status = getattr(resp, "status", 200)
                 body = resp.read() if method != "HEAD" else b""
                 return int(status), body
@@ -389,7 +430,7 @@ def check_single_link(
     timeout: float = 20.0,
     max_retries: int = 3,
     base_backoff: float = 1.0,
-    opener: Callable[..., object] = urllib.request.urlopen,
+    opener: Callable[..., object] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[bool, int | None, str]:
     """Verify a single HTTPS URL using HEAD with GET fallback and retries."""
@@ -432,7 +473,9 @@ def check_links(
     max_retries: int = 3,
     base_backoff: float = 1.0,
     max_workers: int = 6,
-    opener: Callable[..., object] = urllib.request.urlopen,
+    quiet: bool = False,
+    records: list[dict[str, object]] | None = None,
+    opener: Callable[..., object] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> list[str]:
     """Verify all unique HTTPS URLs in the README."""
@@ -461,8 +504,14 @@ def check_links(
 
     errors: list[str] = []
     for url, ok, status, err in results:
+        if records is not None:
+            entry: dict[str, object] = {"url": url, "ok": ok, "status": status}
+            if err:
+                entry["error"] = err
+            records.append(entry)
         if ok:
-            print(f"OK ({status}): {url}")
+            if not quiet:
+                print(f"OK ({status}): {url}")
         else:
             errors.append(err)
     return errors
@@ -476,7 +525,9 @@ def check_release_sync(
     timeout: float = 20.0,
     max_retries: int = 3,
     base_backoff: float = 1.0,
-    opener: Callable[..., object] = urllib.request.urlopen,
+    quiet: bool = False,
+    records: list[dict[str, object]] | None = None,
+    opener: Callable[..., object] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> list[str]:
     """Verify README release tags match each repo's latest GitHub Release tag."""
@@ -508,39 +559,248 @@ def check_release_sync(
                 sleep_fn=sleep_fn,
             )
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            errors.append(
-                f"Failed to fetch latest release for {ref.owner}/{ref.repo}: {exc}"
-            )
+            err = f"Failed to fetch latest release for {ref.owner}/{ref.repo}: {exc}"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "repo": f"{ref.owner}/{ref.repo}",
+                        "readme_version": ref.version,
+                        "latest_tag": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
             continue
 
         if status != 200:
-            errors.append(
-                f"GitHub API returned HTTP {status} for {ref.owner}/{ref.repo} latest release"
-            )
+            err = f"GitHub API returned HTTP {status} for {ref.owner}/{ref.repo} latest release"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "repo": f"{ref.owner}/{ref.repo}",
+                        "readme_version": ref.version,
+                        "latest_tag": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
             continue
 
         try:
             payload = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            errors.append(
-                f"Invalid JSON from GitHub API for {ref.owner}/{ref.repo}: {exc}"
-            )
+            err = f"Invalid JSON from GitHub API for {ref.owner}/{ref.repo}: {exc}"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "repo": f"{ref.owner}/{ref.repo}",
+                        "readme_version": ref.version,
+                        "latest_tag": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
             continue
 
         latest_tag = payload.get("tag_name")
         if not isinstance(latest_tag, str) or not latest_tag:
-            errors.append(
-                f"Missing tag_name in latest release response for {ref.owner}/{ref.repo}"
-            )
+            err = f"Missing tag_name in latest release response for {ref.owner}/{ref.repo}"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "repo": f"{ref.owner}/{ref.repo}",
+                        "readme_version": ref.version,
+                        "latest_tag": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
             continue
 
         if latest_tag != ref.version:
-            errors.append(
+            err = (
                 f"Line {ref.line_no}: release drift for {ref.owner}/{ref.repo}: "
                 f"README lists {ref.version}, latest GitHub release is {latest_tag}"
             )
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "repo": f"{ref.owner}/{ref.repo}",
+                        "readme_version": ref.version,
+                        "latest_tag": latest_tag,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
         else:
-            print(f"OK (release {latest_tag}): {ref.owner}/{ref.repo}")
+            if records is not None:
+                records.append(
+                    {
+                        "repo": f"{ref.owner}/{ref.repo}",
+                        "readme_version": ref.version,
+                        "latest_tag": latest_tag,
+                        "ok": True,
+                    }
+                )
+            if not quiet:
+                print(f"OK (release {latest_tag}): {ref.owner}/{ref.repo}")
+
+    return errors
+
+
+def check_tap_sync(
+    text: str,
+    *,
+    owner: str = DEFAULT_OWNER,
+    tap_repo: str = DEFAULT_TAP_REPO,
+    tap_branch: str = DEFAULT_TAP_BRANCH,
+    github_token: str | None = None,
+    timeout: float = 20.0,
+    max_retries: int = 3,
+    base_backoff: float = 1.0,
+    quiet: bool = False,
+    records: list[dict[str, object]] | None = None,
+    opener: Callable[..., object] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Verify homebrew-tap Formula/<name>.rb versions match README release versions."""
+    formulas = extract_tap_formulas(text, tap_repo=tap_repo)
+    if not formulas:
+        return [f"No Homebrew formulas listed for {tap_repo} in README"]
+
+    readme_refs = {ref.repo: ref for ref in extract_repo_releases(text, owner=owner)}
+    headers: dict[str, str] = {}
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+
+    errors: list[str] = []
+    for name in formulas:
+        ref = readme_refs.get(name)
+        if ref is None:
+            err = f"Homebrew tap formula '{name}' has no versioned {owner}/{name} entry in README"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "formula": name,
+                        "readme_version": None,
+                        "tap_version": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
+            continue
+
+        raw_url = (
+            f"https://raw.githubusercontent.com/{tap_repo}/{tap_branch}/Formula/{name}.rb"
+        )
+        try:
+            status, body = fetch_with_retry(
+                raw_url,
+                method="GET",
+                headers=headers or None,
+                timeout=timeout,
+                max_retries=max_retries,
+                base_backoff=base_backoff,
+                opener=opener,
+                sleep_fn=sleep_fn,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            err = f"Failed to fetch {tap_repo} Formula/{name}.rb: {exc}"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "formula": name,
+                        "readme_version": ref.version,
+                        "tap_version": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
+            continue
+
+        if status != 200:
+            err = f"HTTP {status} fetching {tap_repo} Formula/{name}.rb"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "formula": name,
+                        "readme_version": ref.version,
+                        "tap_version": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
+            continue
+
+        try:
+            formula_text = body.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            err = f"Invalid UTF-8 in {tap_repo} Formula/{name}.rb: {exc}"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "formula": name,
+                        "readme_version": ref.version,
+                        "tap_version": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
+            continue
+
+        tap_version = parse_formula_version(formula_text)
+        if tap_version is None:
+            err = f"Missing version declaration in {tap_repo} Formula/{name}.rb"
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "formula": name,
+                        "readme_version": ref.version,
+                        "tap_version": None,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
+            continue
+
+        if tap_version != ref.version:
+            err = (
+                f"Line {ref.line_no}: homebrew-tap drift for {name}: "
+                f"README lists {ref.version}, {tap_repo} Formula/{name}.rb declares {tap_version}"
+            )
+            errors.append(err)
+            if records is not None:
+                records.append(
+                    {
+                        "formula": name,
+                        "readme_version": ref.version,
+                        "tap_version": tap_version,
+                        "ok": False,
+                        "error": err,
+                    }
+                )
+        else:
+            if records is not None:
+                records.append(
+                    {
+                        "formula": name,
+                        "readme_version": ref.version,
+                        "tap_version": tap_version,
+                        "ok": True,
+                    }
+                )
+            if not quiet:
+                print(f"OK (tap {tap_version}): {tap_repo}/Formula/{name}.rb")
 
     return errors
 
@@ -553,7 +813,9 @@ def check_feed_coverage(
     timeout: float = 20.0,
     max_retries: int = 3,
     base_backoff: float = 1.0,
-    opener: Callable[..., object] = urllib.request.urlopen,
+    quiet: bool = False,
+    records: list[dict[str, object]] | None = None,
+    opener: Callable[..., object] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> list[str]:
     """Verify Technical Write-Ups covers every entry published in feed.xml."""
@@ -568,38 +830,50 @@ def check_feed_coverage(
             sleep_fn=sleep_fn,
         )
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        print(
-            f"WARN: skipping feed coverage check (could not fetch {feed_url}: {exc})",
-            file=sys.stderr,
-        )
+        if not quiet:
+            print(
+                f"WARN: skipping feed coverage check (could not fetch {feed_url}: {exc})",
+                file=sys.stderr,
+            )
         return []
 
     if status != 200:
-        print(
-            f"WARN: skipping feed coverage check ({feed_url} returned HTTP {status})",
-            file=sys.stderr,
-        )
+        if not quiet:
+            print(
+                f"WARN: skipping feed coverage check ({feed_url} returned HTTP {status})",
+                file=sys.stderr,
+            )
         return []
 
     try:
         entries = parse_feed_entries(body)
     except ET.ParseError as exc:
-        print(
-            f"WARN: skipping feed coverage check (invalid XML in {feed_url}: {exc})",
-            file=sys.stderr,
-        )
+        if not quiet:
+            print(
+                f"WARN: skipping feed coverage check (invalid XML in {feed_url}: {exc})",
+                file=sys.stderr,
+            )
         return []
 
     readme_urls = {url.rstrip("/") for url in extract_section_urls(text, section_title)}
     errors: list[str] = []
     for entry in entries:
         normalized = entry.url.rstrip("/")
-        if normalized not in readme_urls:
+        present = normalized in readme_urls
+        if records is not None:
+            records.append(
+                {
+                    "url": entry.url,
+                    "title": entry.title,
+                    "present": present,
+                }
+            )
+        if not present:
             label = f" ({entry.title})" if entry.title else ""
             errors.append(
                 f"Missing feed entry in '{section_title}': {entry.url}{label}"
             )
-        else:
+        elif not quiet:
             print(f"OK (feed entry): {entry.url}")
 
     return errors
@@ -617,7 +891,7 @@ def run_offline_checks(text: str) -> list[str]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Verify profile README hygiene, links, and release/feed sync."
+        description="Verify profile README hygiene, links, and release/feed/tap sync."
     )
     parser.add_argument(
         "--readme",
@@ -636,9 +910,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify GitHub release tags and feed.xml Technical Write-Ups coverage.",
     )
     parser.add_argument(
+        "--check-tap",
+        action="store_true",
+        help="Verify homebrew-tap Formula/*.rb versions match README release versions.",
+    )
+    parser.add_argument(
+        "--tap-repo",
+        default=DEFAULT_TAP_REPO,
+        help=f"GitHub owner/repo for Homebrew tap checks (default: {DEFAULT_TAP_REPO}).",
+    )
+    parser.add_argument(
+        "--tap-branch",
+        default=DEFAULT_TAP_BRANCH,
+        help=f"Branch name in homebrew-tap to inspect (default: {DEFAULT_TAP_BRANCH}).",
+    )
+    parser.add_argument(
         "--feed-url",
         default=DEFAULT_FEED_URL,
         help=f"Atom/RSS feed URL for write-up coverage check (default: {DEFAULT_FEED_URL}).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit machine-readable JSON report to stdout.",
     )
     parser.add_argument(
         "--timeout",
@@ -670,40 +965,104 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     text = args.readme.read_text(encoding="utf-8")
+    quiet = bool(args.as_json)
 
-    errors = run_offline_checks(text)
+    offline_errors = run_offline_checks(text)
+    errors: list[str] = list(offline_errors)
+    checks_summary: dict[str, object] = {
+        "offline": {
+            "ok": not offline_errors,
+            "errors": offline_errors,
+        }
+    }
 
     if args.check_links:
-        errors.extend(
-            check_links(
-                text,
-                timeout=args.timeout,
-                max_retries=args.retries,
-                base_backoff=args.backoff,
-                max_workers=args.workers,
-            )
+        link_records: list[dict[str, object]] = []
+        link_errors = check_links(
+            text,
+            timeout=args.timeout,
+            max_retries=args.retries,
+            base_backoff=args.backoff,
+            max_workers=args.workers,
+            quiet=quiet,
+            records=link_records,
         )
+        errors.extend(link_errors)
+        checks_summary["links"] = {
+            "checked": len(link_records),
+            "ok": not link_errors,
+            "results": link_records,
+        }
+
+    token = os.environ.get("GITHUB_TOKEN") or None
 
     if args.check_releases:
-        token = os.environ.get("GITHUB_TOKEN") or None
-        errors.extend(
-            check_release_sync(
-                text,
-                github_token=token,
-                timeout=args.timeout,
-                max_retries=args.retries,
-                base_backoff=args.backoff,
-            )
+        release_records: list[dict[str, object]] = []
+        release_errors = check_release_sync(
+            text,
+            github_token=token,
+            timeout=args.timeout,
+            max_retries=args.retries,
+            base_backoff=args.backoff,
+            quiet=quiet,
+            records=release_records,
         )
-        errors.extend(
-            check_feed_coverage(
-                text,
-                feed_url=args.feed_url,
-                timeout=args.timeout,
-                max_retries=args.retries,
-                base_backoff=args.backoff,
-            )
+        errors.extend(release_errors)
+        checks_summary["releases"] = {
+            "checked": len(release_records),
+            "ok": not release_errors,
+            "results": release_records,
+        }
+
+        feed_records: list[dict[str, object]] = []
+        feed_errors = check_feed_coverage(
+            text,
+            feed_url=args.feed_url,
+            timeout=args.timeout,
+            max_retries=args.retries,
+            base_backoff=args.backoff,
+            quiet=quiet,
+            records=feed_records,
         )
+        errors.extend(feed_errors)
+        checks_summary["feed"] = {
+            "checked": len(feed_records),
+            "ok": not feed_errors,
+            "results": feed_records,
+        }
+
+    if args.check_tap:
+        tap_records: list[dict[str, object]] = []
+        tap_errors = check_tap_sync(
+            text,
+            tap_repo=args.tap_repo,
+            tap_branch=args.tap_branch,
+            github_token=token,
+            timeout=args.timeout,
+            max_retries=args.retries,
+            base_backoff=args.backoff,
+            quiet=quiet,
+            records=tap_records,
+        )
+        errors.extend(tap_errors)
+        checks_summary["tap"] = {
+            "repo": args.tap_repo,
+            "branch": args.tap_branch,
+            "checked": len(tap_records),
+            "ok": not tap_errors,
+            "results": tap_records,
+        }
+
+    if args.as_json:
+        report = {
+            "readme": str(args.readme),
+            "ok": not errors,
+            "error_count": len(errors),
+            "errors": errors,
+            "checks": checks_summary,
+        }
+        print(json.dumps(report, indent=2))
+        return 1 if errors else 0
 
     if errors:
         for err in errors:

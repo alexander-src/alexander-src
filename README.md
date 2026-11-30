@@ -34,6 +34,7 @@ Every optimization below was verified with interleaved A/B timing (`p < 0.001`),
 
 #### Technical Write-Ups
 
+- [Static ELF64 ABI and Hardening Gating in Zero-Dependency Rust (`bincompat`)](https://alexander-src.github.io/case-studies/bincompat-elf-abi-gate.html)
 - [Hybrid Desktop Automation Without Stealing the Mouse (`computer-use`)](https://alexander-src.github.io/case-studies/computer-use-architecture.html)
 - [Why Coding Agents Fake Benchmarks, and the Rust Guardrail I Built to Stop Them](https://alexander-src.github.io/case-studies/guardrails-for-agent-benchmarks.html)
 - [Profile-Guided CPU and Peak RSS Optimization in Real Codebases](https://alexander-src.github.io/case-studies/perf-and-memory.html)
