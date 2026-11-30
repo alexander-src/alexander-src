@@ -1,0 +1,718 @@
+#!/usr/bin/env python3
+"""Verify profile README hygiene, Markdown structure, HTTPS links, and release sync."""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_FEED_URL = "https://alexander-src.github.io/feed.xml"
+DEFAULT_OWNER = "alexander-src"
+DEFAULT_USER_AGENT = (
+    "alexander-src-readme-check/1.0 (+https://github.com/alexander-src/alexander-src)"
+)
+RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+
+FENCE_RE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})")
+HEADING_RE = re.compile(r"^\s*#{1,6}\s+(?P<title>.+?)\s*#*\s*$")
+TABLE_SEP_RE = re.compile(
+    r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$"
+    r"|^\s*\|\s*:?-{3,}:?\s*\|\s*$"
+)
+MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[(?P<label>[^\]]*)\]\((?P<target>[^)]*)\)")
+HTTPS_URL_RE = re.compile(r"https://[^\s\)\]>\"']+")
+SHIELDS_RE = re.compile(r"img\.shields\.io", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class RepoReleaseRef:
+    owner: str
+    repo: str
+    version: str
+    line_no: int
+
+
+@dataclass(frozen=True)
+class FeedEntry:
+    url: str
+    title: str
+
+
+def _iter_non_code_lines(text: str) -> Iterable[tuple[int, str]]:
+    """Yield (1-based line_no, line) pairs outside fenced code blocks."""
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        match = FENCE_RE.match(line)
+        if match:
+            marker = match.group("fence")
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                continue
+            if marker[0] == fence_char and len(marker) >= fence_len:
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+                continue
+        if not in_fence:
+            yield line_no, line
+
+
+def _split_table_cells(line: str) -> list[str]:
+    """Split a Markdown pipe-table row into cells, respecting escapes and backticks."""
+    stripped = line.strip().removeprefix("|")
+    if stripped.endswith("|") and not stripped.endswith(r"\|"):
+        stripped = stripped[:-1]
+
+    cells: list[str] = []
+    current: list[str] = []
+    in_code = False
+    escaped = False
+
+    for ch in stripped:
+        if escaped:
+            current.append(ch)
+            escaped = False
+            continue
+        if ch == "\\" and not in_code:
+            current.append(ch)
+            escaped = True
+            continue
+        if ch == "`":
+            in_code = not in_code
+            current.append(ch)
+            continue
+        if ch == "|" and not in_code:
+            cells.append("".join(current).strip())
+            current = []
+            continue
+        current.append(ch)
+
+    cells.append("".join(current).strip())
+    return cells
+
+
+def _is_pipe_row(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or "|" not in stripped:
+        return False
+    # Avoid treating prose lines with an inline code pipe as a table unless
+    # there is an unescaped pipe outside backticks.
+    return len(_split_table_cells(stripped)) > 1 or (
+        stripped.startswith("|") and stripped.endswith("|")
+    )
+
+
+def check_dashes(text: str) -> list[str]:
+    """Reject em dashes and en dashes anywhere in the document."""
+    errors: list[str] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if "\u2014" in line:
+            errors.append(f"Line {line_no}: unexpected em dash (\\u2014)")
+        if "\u2013" in line:
+            errors.append(f"Line {line_no}: unexpected en dash (\\u2013)")
+    return errors
+
+
+def check_no_shields_badges(text: str) -> list[str]:
+    """Reject decorative img.shields.io badge URLs."""
+    errors: list[str] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if SHIELDS_RE.search(line):
+            errors.append(f"Line {line_no}: decorative img.shields.io badge not allowed")
+    return errors
+
+
+def check_markdown_tables(text: str) -> list[str]:
+    """Validate that every Markdown table has consistent column counts across all rows."""
+    errors: list[str] = []
+    lines = list(_iter_non_code_lines(text))
+    idx = 0
+    total = len(lines)
+
+    while idx < total:
+        line_no, line = lines[idx]
+        if idx + 1 < total and _is_pipe_row(line):
+            sep_line_no, sep_line = lines[idx + 1]
+            if TABLE_SEP_RE.match(sep_line):
+                expected_cols = len(_split_table_cells(line))
+                sep_cols = len(_split_table_cells(sep_line))
+                if sep_cols != expected_cols:
+                    errors.append(
+                        f"Line {sep_line_no}: table separator has {sep_cols} columns, "
+                        f"expected {expected_cols} (header at line {line_no})"
+                    )
+                idx += 2
+                while idx < total:
+                    row_line_no, row_line = lines[idx]
+                    if not row_line.strip() or not _is_pipe_row(row_line):
+                        break
+                    row_cols = len(_split_table_cells(row_line))
+                    if row_cols != expected_cols:
+                        errors.append(
+                            f"Line {row_line_no}: table row has {row_cols} columns, "
+                            f"expected {expected_cols} (header at line {line_no})"
+                        )
+                    idx += 1
+                continue
+        idx += 1
+
+    return errors
+
+
+def check_markdown_links(text: str) -> list[str]:
+    """Detect malformed empty Markdown links and duplicate links within the same section."""
+    errors: list[str] = []
+    current_section = "(top)"
+    seen_by_section: dict[str, dict[str, int]] = {}
+
+    for line_no, line in _iter_non_code_lines(text):
+        heading = HEADING_RE.match(line)
+        if heading:
+            current_section = heading.group("title").strip()
+            continue
+
+        section_seen = seen_by_section.setdefault(current_section, {})
+        for match in MARKDOWN_LINK_RE.finditer(line):
+            label = match.group("label").strip()
+            target = match.group("target").strip()
+            if not label or not target:
+                errors.append(
+                    f"Line {line_no}: malformed empty Markdown link '{match.group(0)}'"
+                )
+                continue
+            # Strip optional Markdown link title: [text](https://example.com "title")
+            url = target.split()[0]
+            if url in section_seen:
+                first_line = section_seen[url]
+                errors.append(
+                    f"Line {line_no}: duplicate Markdown link '{url}' in section "
+                    f"'{current_section}' (first seen on line {first_line})"
+                )
+            else:
+                section_seen[url] = line_no
+
+    return errors
+
+
+def extract_https_urls(text: str) -> list[str]:
+    """Return sorted unique HTTPS URLs referenced in the README."""
+    urls: set[str] = set()
+    for _, line in _iter_non_code_lines(text):
+        for url in HTTPS_URL_RE.findall(line):
+            urls.add(url.rstrip(".,;:"))
+    return sorted(urls)
+
+
+def extract_repo_releases(
+    text: str, owner: str = DEFAULT_OWNER
+) -> list[RepoReleaseRef]:
+    """Extract [name](https://github.com/<owner>/<repo>) (`vX.Y.Z`) references."""
+    pattern = re.compile(
+        r"\[[^\]]+\]\(https://github\.com/"
+        + re.escape(owner)
+        + r"/(?P<repo>[A-Za-z0-9_.-]+)\)\s*\(`(?P<version>v[0-9]+(?:\.[0-9]+)+(?:[-+][A-Za-z0-9_.-]+)?)`\)"
+    )
+    refs: list[RepoReleaseRef] = []
+    for line_no, line in _iter_non_code_lines(text):
+        for match in pattern.finditer(line):
+            refs.append(
+                RepoReleaseRef(
+                    owner=owner,
+                    repo=match.group("repo"),
+                    version=match.group("version"),
+                    line_no=line_no,
+                )
+            )
+    return refs
+
+
+def extract_section_urls(text: str, section_title: str) -> set[str]:
+    """Extract all Markdown link URLs from the named heading section."""
+    target_lower = section_title.strip().lower()
+    in_section = False
+    section_level = 0
+    urls: set[str] = set()
+
+    for _, line in _iter_non_code_lines(text):
+        heading = HEADING_RE.match(line)
+        if heading:
+            level = len(line.lstrip()) - len(line.lstrip().lstrip("#"))
+            title = heading.group("title").strip().lower()
+            if in_section and level <= section_level:
+                break
+            if title == target_lower:
+                in_section = True
+                section_level = level
+            continue
+
+        if in_section:
+            for match in MARKDOWN_LINK_RE.finditer(line):
+                target = match.group("target").strip()
+                if target:
+                    urls.add(target.split()[0])
+
+    return urls
+
+
+def parse_feed_entries(xml_bytes: bytes) -> list[FeedEntry]:
+    """Parse Atom or RSS feed XML and return published entry links and titles."""
+    root = ET.fromstring(xml_bytes)
+    entries: list[FeedEntry] = []
+
+    def local_name(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    root_tag = local_name(root.tag)
+    if root_tag == "feed":
+        for elem in root:
+            if local_name(elem.tag) != "entry":
+                continue
+            title = ""
+            href = ""
+            fallback_id = ""
+            for child in elem:
+                name = local_name(child.tag)
+                if name == "title" and child.text:
+                    title = child.text.strip()
+                elif name == "link":
+                    link_href = (child.attrib.get("href") or "").strip()
+                    rel = child.attrib.get("rel", "alternate")
+                    if link_href and (rel == "alternate" or not href):
+                        href = link_href
+                elif name == "id" and child.text:
+                    fallback_id = child.text.strip()
+            url = href or fallback_id
+            if url:
+                entries.append(FeedEntry(url=url, title=title))
+    elif root_tag == "rss":
+        for channel in root:
+            if local_name(channel.tag) != "channel":
+                continue
+            for item in channel:
+                if local_name(item.tag) != "item":
+                    continue
+                title = ""
+                url = ""
+                for child in item:
+                    name = local_name(child.tag)
+                    if name == "title" and child.text:
+                        title = child.text.strip()
+                    elif name == "link" and child.text:
+                        url = child.text.strip()
+                if url:
+                    entries.append(FeedEntry(url=url, title=title))
+
+    return entries
+
+
+def _retry_delay(
+    exc: BaseException, attempt: int, base_backoff: float
+) -> float:
+    if isinstance(exc, urllib.error.HTTPError) and exc.headers is not None:
+        retry_after = exc.headers.get("Retry-After")
+        if retry_after is not None:
+            try:
+                parsed = float(retry_after.strip())
+                if parsed >= 0:
+                    return min(parsed, 30.0)
+            except ValueError:
+                pass
+    return base_backoff * (2 ** attempt)
+
+
+def fetch_with_retry(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    timeout: float = 20.0,
+    max_retries: int = 3,
+    base_backoff: float = 1.0,
+    opener: Callable[..., object] = urllib.request.urlopen,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> tuple[int, bytes]:
+    """Perform an HTTP request with exponential backoff on transient failures."""
+    req_headers = {"User-Agent": DEFAULT_USER_AGENT}
+    if headers:
+        req_headers.update(headers)
+
+    last_error: BaseException | None = None
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(url, method=method, headers=req_headers)
+        try:
+            with opener(req, timeout=timeout) as resp:  # type: ignore[union-attr]
+                status = getattr(resp, "status", 200)
+                body = resp.read() if method != "HEAD" else b""
+                return int(status), body
+        except urllib.error.HTTPError as exc:
+            try:
+                if exc.code in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                    delay = _retry_delay(exc, attempt, base_backoff)
+                    last_error = exc
+                else:
+                    body = exc.read() if hasattr(exc, "read") else b""
+                    return int(exc.code), body
+            finally:
+                exc.close()
+            sleep_fn(delay)
+            continue
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_error = exc
+            if attempt < max_retries:
+                sleep_fn(_retry_delay(exc, attempt, base_backoff))
+                continue
+            raise
+
+    assert last_error is not None
+    raise last_error
+
+
+def check_single_link(
+    url: str,
+    *,
+    timeout: float = 20.0,
+    max_retries: int = 3,
+    base_backoff: float = 1.0,
+    opener: Callable[..., object] = urllib.request.urlopen,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> tuple[bool, int | None, str]:
+    """Verify a single HTTPS URL using HEAD with GET fallback and retries."""
+    try:
+        status, _ = fetch_with_retry(
+            url,
+            method="HEAD",
+            timeout=timeout,
+            max_retries=max_retries,
+            base_backoff=base_backoff,
+            opener=opener,
+            sleep_fn=sleep_fn,
+        )
+        if 200 <= status < 400:
+            return True, status, ""
+    except (urllib.error.URLError, TimeoutError, OSError):
+        pass
+
+    try:
+        status, _ = fetch_with_retry(
+            url,
+            method="GET",
+            timeout=timeout,
+            max_retries=max_retries,
+            base_backoff=base_backoff,
+            opener=opener,
+            sleep_fn=sleep_fn,
+        )
+        if 200 <= status < 400:
+            return True, status, ""
+        return False, status, f"Broken link ({status}): {url}"
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return False, None, f"Broken link ({exc}): {url}"
+
+
+def check_links(
+    text: str,
+    *,
+    timeout: float = 20.0,
+    max_retries: int = 3,
+    base_backoff: float = 1.0,
+    max_workers: int = 6,
+    opener: Callable[..., object] = urllib.request.urlopen,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Verify all unique HTTPS URLs in the README."""
+    urls = extract_https_urls(text)
+    if not urls:
+        return ["No HTTPS links found in README"]
+
+    def _check(url: str) -> tuple[str, bool, int | None, str]:
+        ok, status, err = check_single_link(
+            url,
+            timeout=timeout,
+            max_retries=max_retries,
+            base_backoff=base_backoff,
+            opener=opener,
+            sleep_fn=sleep_fn,
+        )
+        return url, ok, status, err
+
+    if max_workers <= 1 or len(urls) <= 1:
+        results = [_check(url) for url in urls]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(max_workers, len(urls))
+        ) as pool:
+            results = list(pool.map(_check, urls))
+
+    errors: list[str] = []
+    for url, ok, status, err in results:
+        if ok:
+            print(f"OK ({status}): {url}")
+        else:
+            errors.append(err)
+    return errors
+
+
+def check_release_sync(
+    text: str,
+    *,
+    owner: str = DEFAULT_OWNER,
+    github_token: str | None = None,
+    timeout: float = 20.0,
+    max_retries: int = 3,
+    base_backoff: float = 1.0,
+    opener: Callable[..., object] = urllib.request.urlopen,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Verify README release tags match each repo's latest GitHub Release tag."""
+    refs = extract_repo_releases(text, owner=owner)
+    if not refs:
+        return [f"No versioned {owner} repository references found in README"]
+
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+
+    errors: list[str] = []
+    for ref in refs:
+        api_url = (
+            f"https://api.github.com/repos/{ref.owner}/{ref.repo}/releases/latest"
+        )
+        try:
+            status, body = fetch_with_retry(
+                api_url,
+                method="GET",
+                headers=headers,
+                timeout=timeout,
+                max_retries=max_retries,
+                base_backoff=base_backoff,
+                opener=opener,
+                sleep_fn=sleep_fn,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            errors.append(
+                f"Failed to fetch latest release for {ref.owner}/{ref.repo}: {exc}"
+            )
+            continue
+
+        if status != 200:
+            errors.append(
+                f"GitHub API returned HTTP {status} for {ref.owner}/{ref.repo} latest release"
+            )
+            continue
+
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            errors.append(
+                f"Invalid JSON from GitHub API for {ref.owner}/{ref.repo}: {exc}"
+            )
+            continue
+
+        latest_tag = payload.get("tag_name")
+        if not isinstance(latest_tag, str) or not latest_tag:
+            errors.append(
+                f"Missing tag_name in latest release response for {ref.owner}/{ref.repo}"
+            )
+            continue
+
+        if latest_tag != ref.version:
+            errors.append(
+                f"Line {ref.line_no}: release drift for {ref.owner}/{ref.repo}: "
+                f"README lists {ref.version}, latest GitHub release is {latest_tag}"
+            )
+        else:
+            print(f"OK (release {latest_tag}): {ref.owner}/{ref.repo}")
+
+    return errors
+
+
+def check_feed_coverage(
+    text: str,
+    *,
+    feed_url: str = DEFAULT_FEED_URL,
+    section_title: str = "Technical Write-Ups",
+    timeout: float = 20.0,
+    max_retries: int = 3,
+    base_backoff: float = 1.0,
+    opener: Callable[..., object] = urllib.request.urlopen,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Verify Technical Write-Ups covers every entry published in feed.xml."""
+    try:
+        status, body = fetch_with_retry(
+            feed_url,
+            method="GET",
+            timeout=timeout,
+            max_retries=max_retries,
+            base_backoff=base_backoff,
+            opener=opener,
+            sleep_fn=sleep_fn,
+        )
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        print(
+            f"WARN: skipping feed coverage check (could not fetch {feed_url}: {exc})",
+            file=sys.stderr,
+        )
+        return []
+
+    if status != 200:
+        print(
+            f"WARN: skipping feed coverage check ({feed_url} returned HTTP {status})",
+            file=sys.stderr,
+        )
+        return []
+
+    try:
+        entries = parse_feed_entries(body)
+    except ET.ParseError as exc:
+        print(
+            f"WARN: skipping feed coverage check (invalid XML in {feed_url}: {exc})",
+            file=sys.stderr,
+        )
+        return []
+
+    readme_urls = {url.rstrip("/") for url in extract_section_urls(text, section_title)}
+    errors: list[str] = []
+    for entry in entries:
+        normalized = entry.url.rstrip("/")
+        if normalized not in readme_urls:
+            label = f" ({entry.title})" if entry.title else ""
+            errors.append(
+                f"Missing feed entry in '{section_title}': {entry.url}{label}"
+            )
+        else:
+            print(f"OK (feed entry): {entry.url}")
+
+    return errors
+
+
+def run_offline_checks(text: str) -> list[str]:
+    """Run all offline hygiene and structure checks."""
+    errors: list[str] = []
+    errors.extend(check_dashes(text))
+    errors.extend(check_no_shields_badges(text))
+    errors.extend(check_markdown_tables(text))
+    errors.extend(check_markdown_links(text))
+    return errors
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Verify profile README hygiene, links, and release/feed sync."
+    )
+    parser.add_argument(
+        "--readme",
+        type=Path,
+        default=Path("README.md"),
+        help="Path to the README file to check (default: README.md).",
+    )
+    parser.add_argument(
+        "--check-links",
+        action="store_true",
+        help="Verify all HTTPS links with retry and exponential backoff.",
+    )
+    parser.add_argument(
+        "--check-releases",
+        action="store_true",
+        help="Verify GitHub release tags and feed.xml Technical Write-Ups coverage.",
+    )
+    parser.add_argument(
+        "--feed-url",
+        default=DEFAULT_FEED_URL,
+        help=f"Atom/RSS feed URL for write-up coverage check (default: {DEFAULT_FEED_URL}).",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        help="Per-request HTTP timeout in seconds (default: 10).",
+    )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=3,
+        help="Maximum retries on transient HTTP 429/5xx or network errors (default: 3).",
+    )
+    parser.add_argument(
+        "--backoff",
+        type=float,
+        default=1.0,
+        help="Initial exponential backoff delay in seconds (default: 1.0).",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=6,
+        help="Maximum concurrent workers for --check-links (default: 6).",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    text = args.readme.read_text(encoding="utf-8")
+
+    errors = run_offline_checks(text)
+
+    if args.check_links:
+        errors.extend(
+            check_links(
+                text,
+                timeout=args.timeout,
+                max_retries=args.retries,
+                base_backoff=args.backoff,
+                max_workers=args.workers,
+            )
+        )
+
+    if args.check_releases:
+        token = os.environ.get("GITHUB_TOKEN") or None
+        errors.extend(
+            check_release_sync(
+                text,
+                github_token=token,
+                timeout=args.timeout,
+                max_retries=args.retries,
+                base_backoff=args.backoff,
+            )
+        )
+        errors.extend(
+            check_feed_coverage(
+                text,
+                feed_url=args.feed_url,
+                timeout=args.timeout,
+                max_retries=args.retries,
+                base_backoff=args.backoff,
+            )
+        )
+
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+
+    print(f"README checks passed for {args.readme}.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
