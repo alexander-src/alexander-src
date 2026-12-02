@@ -22,7 +22,7 @@ Every optimization below was verified with interleaved A/B timing (`p < 0.001`),
 | Repository | PR | Status | Measured Change |
 | --- | --- | --- | --- |
 | `sharkdp/bat` | [#4154](https://github.com/sharkdp/bat/pull/4154) | Merged (`v0.26.0`) | Zero-copy `Cow<'_, str>` preprocessor and ASCII printer fast path; `1.80x` wrapped output, `1.32x` `--show-all`. |
-| `sharkdp/bat` | [#4165](https://github.com/sharkdp/bat/pull/4165) | Open | Compile-time fast syntax matchers/prefilters and lazy integrated theme loading; `1.62x` `--list-languages` (`-36.8%` peak-live heap, `-60.1%` churn), `1.43x` single small file. |
+| `sharkdp/bat` | [#4165](https://github.com/sharkdp/bat/pull/4165) | Merged (`master`) | Compile-time fast syntax matchers/prefilters and lazy integrated theme loading; `1.62x` `--list-languages` (`-36.8%` peak-live heap, `-60.1%` churn), `1.43x` single small file. |
 | `Delgan/loguru` | [#1557](https://github.com/Delgan/loguru/pull/1557) | Merged | 4 benchmarked commits cutting per-record allocations in `aware_now`, `_log`, and ISO/HMS datetime formatters (`22/22` checks). |
 | `boykopovar/AnyPS5` | [Merged PRs](https://github.com/boykopovar/AnyPS5/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) | Merged | Performance and static-analysis speedups across `debt_report`, `check_conventions`, `guest_pointer_audit`, and `env_reference`. |
 | `R0Y00/Xbox2Windows` | [Merged PRs](https://github.com/R0Y00/Xbox2Windows/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) | Merged | RDNA 2 (`gfx1013`) shader lowering in `pixel_aot`, DXIL container re-signing, and desktop `d3d12_xs.dll` root-signature shim. |
