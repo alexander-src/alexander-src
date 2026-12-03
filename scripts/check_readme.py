@@ -1007,6 +1007,7 @@ def check_sitemap_alignment(
     sitemap_url: str = DEFAULT_SITEMAP_URL,
     case_study_prefix: str = "/case-studies/",
     section_title: str = "Technical Write-Ups",
+    require_all_case_studies: bool = True,
     timeout: float = 20.0,
     max_retries: int = 3,
     base_backoff: float = 1.0,
@@ -1065,6 +1066,9 @@ def check_sitemap_alignment(
         elif not quiet:
             print(f"OK (sitemap page): {url}")
 
+    if not require_all_case_studies:
+        return errors
+
     section_urls_norm = {
         _normalize_page_url(url) for url in extract_section_urls(text, section_title)
     }
@@ -1091,8 +1095,26 @@ def check_sitemap_alignment(
     return errors
 
 
+def count_visible_words(text: str) -> int:
+    """Count visible words in Markdown outside URLs and formatting syntax."""
+    plain = MARKDOWN_LINK_RE.sub(r"\g<label>", text)
+    plain = HTTPS_URL_RE.sub("", plain)
+    plain = re.sub(r"[`*_#|]", " ", plain)
+    return len(re.findall(r"[A-Za-z0-9][A-Za-z0-9'./+-]*", plain))
+
+
+def check_max_words(text: str, max_words: int) -> list[str]:
+    """Enforce a maximum visible word count to prevent profile bloat."""
+    count = count_visible_words(text)
+    if count > max_words:
+        return [
+            f"README visible word count is {count}, exceeding --max-words {max_words}"
+        ]
+    return []
+
+
 def run_offline_checks(
-    text: str, *, base_dir: Path | None = None
+    text: str, *, base_dir: Path | None = None, max_words: int | None = None
 ) -> list[str]:
     """Run all offline hygiene and structure checks."""
     errors: list[str] = []
@@ -1101,6 +1123,8 @@ def run_offline_checks(
     errors.extend(check_no_shields_badges(text))
     errors.extend(check_markdown_tables(text))
     errors.extend(check_markdown_links(text, base_dir=base_dir))
+    if max_words is not None:
+        errors.extend(check_max_words(text, max_words))
     return errors
 
 
@@ -1133,6 +1157,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--check-sitemap",
         action="store_true",
         help="Verify README site links and Technical Write-Ups align with sitemap.xml.",
+    )
+    parser.add_argument(
+        "--curated",
+        action="store_true",
+        help="Allow curated write-up subsets (verify linked site pages exist in sitemap without requiring every post).",
+    )
+    parser.add_argument(
+        "--max-words",
+        type=int,
+        default=None,
+        help="Fail if visible README word count exceeds this limit.",
     )
     parser.add_argument(
         "--tap-repo",
@@ -1192,7 +1227,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     text = args.readme.read_text(encoding="utf-8")
     quiet = bool(args.as_json)
 
-    offline_errors = run_offline_checks(text, base_dir=args.readme.parent)
+    offline_errors = run_offline_checks(
+        text, base_dir=args.readme.parent, max_words=args.max_words
+    )
     errors: list[str] = list(offline_errors)
     checks_summary: dict[str, object] = {
         "offline": {
@@ -1239,22 +1276,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             "results": release_records,
         }
 
-        feed_records: list[dict[str, object]] = []
-        feed_errors = check_feed_coverage(
-            text,
-            feed_url=args.feed_url,
-            timeout=args.timeout,
-            max_retries=args.retries,
-            base_backoff=args.backoff,
-            quiet=quiet,
-            records=feed_records,
-        )
-        errors.extend(feed_errors)
-        checks_summary["feed"] = {
-            "checked": len(feed_records),
-            "ok": not feed_errors,
-            "results": feed_records,
-        }
+        if not args.curated:
+            feed_records: list[dict[str, object]] = []
+            feed_errors = check_feed_coverage(
+                text,
+                feed_url=args.feed_url,
+                timeout=args.timeout,
+                max_retries=args.retries,
+                base_backoff=args.backoff,
+                quiet=quiet,
+                records=feed_records,
+            )
+            errors.extend(feed_errors)
+            checks_summary["feed"] = {
+                "checked": len(feed_records),
+                "ok": not feed_errors,
+                "results": feed_records,
+            }
 
     if args.check_tap:
         tap_records: list[dict[str, object]] = []
@@ -1283,6 +1321,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sitemap_errors = check_sitemap_alignment(
             text,
             sitemap_url=args.sitemap_url,
+            require_all_case_studies=not args.curated,
             timeout=args.timeout,
             max_retries=args.retries,
             base_backoff=args.backoff,

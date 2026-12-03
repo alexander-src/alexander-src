@@ -324,10 +324,13 @@ class TestRetryAndBackoff(unittest.TestCase):
 
 
 class TestTapSync(unittest.TestCase):
-    def test_extract_tap_formulas_from_real_readme(self) -> None:
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    def test_extract_tap_formulas_from_readme_snippet(self) -> None:
+        sample = (
+            "| [homebrew-tap](https://github.com/alexander-src/homebrew-tap) | Ruby | "
+            "Homebrew formulas (`oa`, `bincompat`, `convto`, `isa-audit`) |\n"
+        )
         self.assertEqual(
-            check_readme.extract_tap_formulas(readme),
+            check_readme.extract_tap_formulas(sample),
             ["oa", "bincompat", "convto", "isa-audit"],
         )
 
@@ -472,23 +475,21 @@ class TestFeedAlignmentAndJsonMode(unittest.TestCase):
 </feed>
 """
 
-    def test_real_readme_aligns_with_all_ten_feed_entries(self) -> None:
+    def test_real_readme_selected_writing_are_valid_feed_entries_and_within_budget(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        records: list[dict[str, object]] = []
-        errors = check_readme.check_feed_coverage(
-            readme,
-            quiet=True,
-            records=records,
-            opener=lambda req, timeout=20.0: FakeResponse(200, self.TEN_ENTRY_FEED),
-            sleep_fn=lambda _: None,
-        )
-        self.assertEqual(errors, [])
-        self.assertEqual(len(records), 10)
-        self.assertTrue(all(r["present"] is True for r in records))
-        self.assertEqual(
-            records[0]["url"],
-            "https://alexander-src.github.io/case-studies/zero-dep-schema-and-streaming-perf.html",
-        )
+        feed_urls = {
+            e.url.rstrip("/")
+            for e in check_readme.parse_feed_entries(self.TEN_ENTRY_FEED)
+        }
+        selected = [
+            url.rstrip("/")
+            for url in check_readme.extract_section_urls(readme, "Selected Writing")
+        ]
+        self.assertGreaterEqual(len(selected), 3)
+        self.assertLessEqual(len(selected), 5)
+        for url in selected:
+            self.assertIn(url, feed_urls)
+        self.assertEqual(check_readme.check_max_words(readme, 300), [])
 
     def test_cli_json_mode_offline_pass_and_fail(self) -> None:
         out = io.StringIO()
@@ -653,7 +654,7 @@ class TestSitemapAlignment(unittest.TestCase):
         with self.assertRaises(ET.ParseError):
             check_readme.parse_sitemap_urls(b"<feed/>")
 
-    def test_real_readme_aligns_with_full_sitemap_and_ignores_non_html_assets(self) -> None:
+    def test_real_readme_aligns_with_curated_sitemap_and_ignores_non_html_assets(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         with_feed_link = (
             readme
@@ -663,14 +664,15 @@ class TestSitemapAlignment(unittest.TestCase):
         records: list[dict[str, object]] = []
         errors = check_readme.check_sitemap_alignment(
             with_feed_link,
+            require_all_case_studies=False,
             quiet=True,
             records=records,
             opener=lambda req, timeout=20.0: FakeResponse(200, self.FULL_SITEMAP),
             sleep_fn=lambda _: None,
         )
         self.assertEqual(errors, [])
-        # 12 site HTML pages in README -> sitemap + 10 case-studies/*.html in sitemap -> README.
-        self.assertEqual(len(records), 22)
+        # Website root + cv.html + 4 curated case studies -> 6 HTML pages checked against sitemap.
+        self.assertEqual(len(records), 6)
         self.assertTrue(all(r["ok"] is True for r in records))
 
     def test_sitemap_detects_missing_case_study_and_unlisted_readme_page(self) -> None:
@@ -741,6 +743,45 @@ class TestSitemapAlignment(unittest.TestCase):
             sleep_fn=lambda _: None,
         )
         self.assertIn("contains no <loc> URLs", err_empty[0])
+
+    def test_curated_sitemap_and_max_words_guard(self) -> None:
+        sitemap = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://alexander-src.github.io/</loc></url>"
+            b"<url><loc>https://alexander-src.github.io/case-studies/a.html</loc></url>"
+            b"<url><loc>https://alexander-src.github.io/case-studies/b.html</loc></url>"
+            b"</urlset>"
+        )
+        curated_md = (
+            "### Alexander\n\n"
+            "[Site](https://alexander-src.github.io)\n"
+            "- [Post A](https://alexander-src.github.io/case-studies/a.html)\n"
+        )
+        errs = check_readme.check_sitemap_alignment(
+            curated_md,
+            require_all_case_studies=False,
+            quiet=True,
+            opener=lambda req, timeout=20.0: FakeResponse(200, sitemap),
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(errs, [])
+
+        bad_md = "[Missing](https://alexander-src.github.io/case-studies/missing.html)\n"
+        errs_missing = check_readme.check_sitemap_alignment(
+            bad_md,
+            require_all_case_studies=False,
+            quiet=True,
+            opener=lambda req, timeout=20.0: FakeResponse(200, sitemap),
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(len(errs_missing), 1)
+        self.assertIn("missing from", errs_missing[0])
+
+        self.assertEqual(check_readme.check_max_words(curated_md, 10), [])
+        over = check_readme.check_max_words(curated_md, 2)
+        self.assertEqual(len(over), 1)
+        self.assertIn("exceeding --max-words 2", over[0])
 
 
 if __name__ == "__main__":
