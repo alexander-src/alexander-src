@@ -2,7 +2,7 @@
 
 Systems and performance engineer in the UK working in Rust, C++20, C, and Python. Focused on binary analysis, profiling harnesses, and CPU/memory optimization.
 
-[Website](https://alexander-src.github.io) · [CV](https://alexander-src.github.io/cv.html) · [alex.laros@proton.me](mailto:alex.laros@proton.me)
+[Website](https://alexander-src.github.io) · [CV](https://alexander-src.github.io/cv.html) · [alexandersrc@proton.me](mailto:alexandersrc@proton.me)
 
 #### Upstream Contributions
 
