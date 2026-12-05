@@ -9,7 +9,7 @@ Systems and performance engineer in the UK working in Rust, C++20, C, and Python
 - [sharkdp/bat](https://github.com/sharkdp/bat) ([#4154](https://github.com/sharkdp/bat/pull/4154), [#4165](https://github.com/sharkdp/bat/pull/4165), merged): Zero-copy `Cow<'_, str>` preprocessing, compile-time syntax matchers, and lazy theme loading (`1.80x` wrapped output, `1.62x` language listing, `-37%` peak heap).
 - [Delgan/loguru](https://github.com/Delgan/loguru) ([#1557](https://github.com/Delgan/loguru/pull/1557), merged): Reduced per-record allocations across `aware_now`, `_log`, and datetime formatters (4 commits).
 - [boykopovar/AnyPS5](https://github.com/boykopovar/AnyPS5/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) (15 merged PRs): `2x` to `13x` speedups across C++ source-audit tooling, plus active C++20 relinker passes ([#28125](https://github.com/boykopovar/AnyPS5/pull/28125), [#28223](https://github.com/boykopovar/AnyPS5/pull/28223)).
-- [R0Y00/Xbox2Windows](https://github.com/R0Y00/Xbox2Windows/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) (17 merged PRs): RDNA 2 (`gfx1013`) shader lowering to HLSL, in-place DXIL re-signing, and desktop `d3d12_xs.dll` root-signature shim.
+- `R0Y00/Xbox2Windows` (17 merged PRs): RDNA 2 (`gfx1013`) shader lowering to HLSL, in-place DXIL re-signing, and desktop `d3d12_xs.dll` root-signature shim.
 
 Open performance PRs in [bootandy/dust#664](https://github.com/bootandy/dust/pull/664) (`-57%` to `-73%` Peak RSS) and [jqlang/jq#3768](https://github.com/jqlang/jq/pull/3768) (hash-set array subtraction).
 
