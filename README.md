@@ -6,6 +6,7 @@ Systems and performance engineer in the UK working in Rust, C++20, C, and Python
 
 #### Upstream Contributions
 
+- [psf/black](https://github.com/psf/black) ([#5754](https://github.com/psf/black/pull/5754), merged): Precompiled `blib2to3` parser DFA tables and cut hot-path allocations (`1.23x` on `black.format_str`, `-5.1%` Peak RSS; `1.19x` on `lib2to3_parse`, `-8.6%` Peak RSS).
 - [sharkdp/bat](https://github.com/sharkdp/bat) ([#4154](https://github.com/sharkdp/bat/pull/4154), [#4165](https://github.com/sharkdp/bat/pull/4165), merged): Zero-copy `Cow<'_, str>` preprocessing, compile-time syntax matchers, and lazy theme loading (`1.80x` wrapped output, `1.62x` language listing, `-37%` peak heap).
 - [Delgan/loguru](https://github.com/Delgan/loguru) ([#1557](https://github.com/Delgan/loguru/pull/1557), merged): Reduced per-record allocations across `aware_now`, `_log`, and datetime formatters (4 commits).
 - [boykopovar/AnyPS5](https://github.com/boykopovar/AnyPS5/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) (15 merged PRs): `2x` to `13x` speedups across C++ source-audit tooling, plus active C++20 relinker passes ([#28125](https://github.com/boykopovar/AnyPS5/pull/28125), [#28223](https://github.com/boykopovar/AnyPS5/pull/28223)).
