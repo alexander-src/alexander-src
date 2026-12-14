@@ -16,8 +16,9 @@ Homebrew formulas: [alexander-src/homebrew-tap](https://github.com/alexander-src
 
 #### Merged Upstream Work
 
+- [m4b/goblin](https://github.com/m4b/goblin) ([#556](https://github.com/m4b/goblin/pull/556), [#559](https://github.com/m4b/goblin/pull/559)): Bounds-checked Mach-O reexport ordinals in `ExportInfo::parse` and checked arithmetic for `LC_MAIN` entry addresses.
 - [gabime/spdlog](https://github.com/gabime/spdlog) ([#3718](https://github.com/gabime/spdlog/pull/3718)): Cached per-second time runs in `pattern_formatter` and 2-digit LUT (`1.55x` across 1.8M log messages).
-- [dandavison/delta](https://github.com/dandavison/delta) ([#2368](https://github.com/dandavison/delta/pull/2368)): Reusable `AlignWorkspace`, pre-tokenization pruning, lockstep style sweep, and highlighter reuse (`1.86x` across 14.5k diff lines).
+- [dandavison/delta](https://github.com/dandavison/delta) ([#2368](https://github.com/dandavison/delta/pull/2368)): `AlignWorkspace`, pre-tokenization pruning, lockstep style sweep, and highlighter reuse (`1.86x` across 14.5k diff lines).
 - [psf/black](https://github.com/psf/black) ([#5754](https://github.com/psf/black/pull/5754)): Precompiled `blib2to3` DFA tables and allocation cuts (`1.23x` `format_str`, `-5.1%` RSS; `1.19x` parse, `-8.6%` RSS).
 - [sharkdp/bat](https://github.com/sharkdp/bat) ([#4154](https://github.com/sharkdp/bat/pull/4154), [#4165](https://github.com/sharkdp/bat/pull/4165)): `Cow<'_, str>` preprocessing, build-time syntax matchers, lazy themes (`1.80x` wrapped, `1.62x` list, `-37%` peak heap).
 - [Delgan/loguru](https://github.com/Delgan/loguru) ([#1557](https://github.com/Delgan/loguru/pull/1557)): Per-record allocation cuts in `aware_now`, `_log`, and datetime formatters.
