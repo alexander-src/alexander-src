@@ -22,7 +22,7 @@ Homebrew formulas: [alexander-src/homebrew-tap](https://github.com/alexander-src
 - [psf/black](https://github.com/psf/black) ([#5754](https://github.com/psf/black/pull/5754)): Precompiled `blib2to3` DFA tables and allocation cuts (`1.23x` `format_str`, `-5.1%` RSS; `1.19x` parse, `-8.6%` RSS).
 - [sharkdp/bat](https://github.com/sharkdp/bat) ([#4154](https://github.com/sharkdp/bat/pull/4154), [#4165](https://github.com/sharkdp/bat/pull/4165)): `Cow<'_, str>` preprocessing, build-time syntax matchers, lazy themes (`1.80x` wrapped, `1.62x` list, `-37%` peak heap).
 - [Delgan/loguru](https://github.com/Delgan/loguru) ([#1557](https://github.com/Delgan/loguru/pull/1557)): Per-record allocation cuts in `aware_now`, `_log`, and datetime formatters.
-- [boykopovar/AnyPS5](https://github.com/boykopovar/AnyPS5/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) (16 merged): `consteval` `X64InstructionDecoder` ([#28223](https://github.com/boykopovar/AnyPS5/pull/28223)) and `2x` to `13x` C++20 tooling speedups.
+- [boykopovar/AnyPS5](https://github.com/boykopovar/AnyPS5/pulls?q=is%3Apr+author%3Aalexander-src+is%3Amerged) (17 merged): streaming AMD64 matcher ([#28125](https://github.com/boykopovar/AnyPS5/pull/28125)), `consteval` `X64InstructionDecoder` ([#28223](https://github.com/boykopovar/AnyPS5/pull/28223)), and `2x`-`13x` tooling speedups.
 
 #### Selected Writing
 
